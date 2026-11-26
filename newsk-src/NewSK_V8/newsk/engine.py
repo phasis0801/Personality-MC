@@ -137,6 +137,17 @@ class Engine:
                 if pending and pending['action'].get('event') in ('gem_scroll','gem_reset_scroll') and pending['action'].get('kind')!='commit':
                     pending=None
             self.journal.event('resume','각성 그룹별 최초 하단 탐색 기록 유지 · 반복 스크롤 방지')
+        if self.planner.mode=='gem_awaken' and not self.planner.ctx.get('awaken_short_gap_v8125'):
+            c=self.planner.ctx
+            c['awaken_short_gap_v8125']=True
+            active=c.get('awaken_active_tab')
+            if active not in c.get('awaken_bottom_tabs',[]):
+                c.update(bottom_hits=0,scroll_count=0,awaken_scroll_history=[],
+                         awaken_forward_cycle=False,awaken_cycle_hits=0)
+            if pending and pending['action'].get('event') in ('gem_scroll','gem_reset_scroll') and pending['action'].get('kind')!='commit':
+                pending=None
+            c.pop('scan_error',None)
+            self.journal.event('resume','완전한 마지막 카드 및 짧은 하단 여백 재검사 · 그룹 완료 기록 유지')
         if self.planner.mode in ('gem_register','breakthrough') and not self.planner.ctx.get('scroll_scope_v8124'):
             c=self.planner.ctx
             c.update(scroll_scope_v8124=True,bottom_hits=0,scroll_count=0,

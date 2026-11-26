@@ -163,29 +163,41 @@ def gem_inventory(img):
 
 
 def awaken_bottom_gap(img,cards):
-    """Positive bottom evidence: uninterrupted empty inventory below last row."""
+    """Check the final complete card boundary and the remaining blank strip."""
     if img is None or img.shape[:2] != (720,1280) or not cards:
         return 0
     last_y=max(g['xy'][1] for g in cards)
-    start=last_y+65
     end=620
-    if end-start<60:
+    if last_y+48>=end:
         return 0
+    ends=[]
     for x in (230,617):
-        # Exclude animated icons, the account shortcut panel and list borders.
-        p=img[start:end,x+90:x+375].astype(np.int16)
-        b,g,r=cv2.split(p)
-        blank=(r<23)&(b>r+12)&(g>r+5)
-        if any(float(blank[i:i+8].mean())<.90 for i in range(0,len(blank),8)):
-            return 0
-        # Reject an undetected card in the last row's other column.
         body=img[last_y-12:last_y+32,x+90:x+375].astype(np.int16)
         b,g,r=cv2.split(body)
         surface=(r>=25)&(np.abs(b-r)<=25)&(np.abs(g-r)<=18)
         detected=any(abs(k['xy'][0]-(x+195))<=10 and abs(k['xy'][1]-last_y)<=10 for k in cards)
         if detected != (float(surface.mean())>.50):
             return 0
-    return end-start
+        start=last_y+48
+        p=img[start:end,x+90:x+375].astype(np.int16)
+        b,g,r=cv2.split(p)
+        blank=(r<23)&(b>r+12)&(g>r+5)
+        nonblank=np.flatnonzero(blank.mean(axis=1)<.90)
+        if detected:
+            if not len(nonblank):return 0
+            boundary=start+int(nonblank[-1])+1
+            # A clipped next row or a card cut off by the viewport is not a
+            # complete bottom card. In the actual incident the complete card
+            # ends 56-58 pixels below its center, not 65.
+            if not last_y+49<=boundary<=last_y+64:return 0
+            ends.append(boundary)
+        elif len(nonblank):
+            return 0
+    if not ends or max(ends)-min(ends)>4:return 0
+    gap=end-max(ends)
+    if gap<16:return 0
+    # Preserve the older conservative measurement for large empty areas.
+    return end-(last_y+65) if end-(last_y+65)>=60 else gap
 
 
 def flat_cells(img):

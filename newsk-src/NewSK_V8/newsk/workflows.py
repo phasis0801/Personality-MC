@@ -394,7 +394,7 @@ def gem_awakening(p,o):
         # The game retains the category's viewport after awakening. Do not
         # send any more scroll commands for a category already scanned.
         c.update(bottom_hits=2,awaken_forward_cycle=False,awaken_cycle_hits=0)
-    elif f.get('awaken_bottom_gap',0)>=60 and f.get('gems') and not f.get('filter_menu'):
+    elif f.get('awaken_bottom_gap',0)>=16 and f.get('gems') and not f.get('filter_menu'):
         mark_awaken_bottom(c,active)
     elif c['bottom_hits']>=2:
         mark_awaken_bottom(c,active)

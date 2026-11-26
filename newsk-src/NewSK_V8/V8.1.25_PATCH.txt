@@ -1,0 +1,2 @@
+NewSK V8.1.25
+Fix the three 04:22/04:39 diagnostics: a complete last gem row can have only a 16–18px blank margin. Verify the actual card boundary in both columns and reject clipped next cards, then enter awakening immediately at the detected bottom. Preserve the one initial descent per group and existing pending final transactions. Tested the detector on 18 supplied diagnostic PNGs; all three final screens detected, two visibly partial pages rejected, one intermediate frame conservatively rejected. No live emulator validation.
