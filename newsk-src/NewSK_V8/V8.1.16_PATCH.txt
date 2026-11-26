@@ -1,0 +1,2 @@
+NewSK V8.1.16
+- Gem awakening: choose visible target before rewinding. Use bounded 350ms swipes inside inventory, tolerant page comparison and oscillation detection. Stop rather than claim a partial scan is complete. Separate material scroll counters. Migrate old scroll intents without resetting awakening counts or commits. Preserve V8.1.15 filter fix.

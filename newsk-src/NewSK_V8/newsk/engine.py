@@ -63,6 +63,16 @@ class Engine:
             # the filter; do not replay that obsolete coordinate.
             pending = None
             self.journal.event('resume','이전 등급 필터 화살표 명령 폐기 · 현재 화면 재검사')
+        if self.planner.mode == 'gem_awaken' and not self.planner.ctx.get('awaken_scroll_v816'):
+            c = self.planner.ctx
+            c.update(awaken_scroll_v816=True,gem_reset=True,bottom_hits=0,scroll_count=0,
+                     awaken_scroll_history=[],awaken_partial_scan=False,
+                     awaken_rewind_cycle=False,awaken_forward_cycle=False,
+                     material_scroll_history=[],material_scroll_count=0,material_scroll_hits=0)
+            c.pop('scan_error',None)
+            if pending and pending['action'].get('event') in ('gem_scroll','gem_reset_scroll','material_scroll') and pending['action'].get('kind')!='commit':
+                pending=None
+                self.journal.event('resume','이전 각성 스크롤 명령 폐기 · 현재 보석 목록 재검사')
         if self.planner.mode == 'gem_register':
             c = self.planner.ctx
             if not c.get('gem_end_v816'):

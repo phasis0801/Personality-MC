@@ -42,6 +42,13 @@ def gem_page_signature(img):
     return cv2.resize(patch, (48,20), interpolation=cv2.INTER_AREA).tobytes().hex()
 
 
+def awaken_list_signature(img, material=False):
+    # Compare only the scrollable inventory, not the animated surrounding UI.
+    patch = img[145:600,650:1225] if material else img[190:610,235:995]
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+    return cv2.resize(gray,(48,28),interpolation=cv2.INTER_AREA).tobytes().hex()
+
+
 def blue(img, box):
     x,y,w,h=box;p=img[y:y+h,x:x+w].astype(float)
     if not p.size:return False
@@ -135,7 +142,8 @@ def special(img,mode):
         return 'gem_awaken_result',{}
     if has(img,'gem_awakening_title'):
         count=sum(colored_icon(img,(x,325,100,90)) for x in (177,414))
-        return 'gem_awakening',{'material_count':count,'materials':materials(img),'list_token':token(img,(650,145,565,455))}
+        return 'gem_awakening',{'material_count':count,'materials':materials(img),'list_token':token(img,(650,145,565,455)),
+                                'awaken_page_signature':awaken_list_signature(img,material=True)}
     if has(img,'transcend_title'):
         count=sum(colored_icon(img,(x,275,80,85)) for x in (70,180,290,400,510))
         return 'transcend',{'material_count':count,'materials':materials(img),
@@ -193,6 +201,7 @@ def enrich(img,state,facts,mode):
         facts['gems']=gem_inventory(img) if facts['gem_tab'] else []
         facts['selected_gem']=next((g['xy'] for g in facts['gems'] if g['selected']),[])
         facts['list_token']=token(img,(230,205,770,400))
+        facts['awaken_page_signature']=awaken_list_signature(img)
     return facts
 
 

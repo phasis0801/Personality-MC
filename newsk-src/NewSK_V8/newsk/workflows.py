@@ -215,6 +215,44 @@ def mark_upgrade(c, facts=None):
     c['upgraded']=c.get('upgraded',0)+1
 
 
+def awaken_page(f):
+    # Omit volatile IDs and selection glow. Retain geometry and stat types.
+    return {'signature': f.get('awaken_page_signature',''),
+            'token': f.get('list_token',''),
+            'cards': sorted([[*g['xy'],g.get('type','')] for g in
+                             f.get('gems',f.get('materials',[]))])}
+
+
+def same_awaken_page(a,b):
+    if a.get('token') and a['token']==b.get('token'):
+        return True
+    x,y=a.get('signature'),b.get('signature')
+    if not x or not y:
+        return False
+    old,new=a.get('cards',[]),b.get('cards',[])
+    if len(old)!=len(new) or any(abs(u[0]-v[0])>6 or abs(u[1]-v[1])>8 or u[2]!=v[2]
+                                for u,v in zip(old,new)):
+        return False
+    try:
+        x,y=bytes.fromhex(x),bytes.fromhex(y)
+    except (TypeError,ValueError):
+        return False
+    return len(x)==len(y)==1344 and sum(abs(u-v) for u,v in zip(x,y))/len(x)<=4.5
+
+
+def awaken_scroll(o,event,rewind=False):
+    # All coordinates are Android content coordinates, within the list only.
+    # Avoid the right account shortcuts, bottom buttons and card icons.
+    material=event=='material_scroll'
+    x,top,bottom=(1030,310,525) if material else (500,315,535)
+    start,end=(top,bottom) if rewind else (bottom,top)
+    return A('각성 목록 위쪽 탐색' if rewind else '각성 목록 아래쪽 탐색',x,start,o,
+             C(o.state,**({'gem_tab':True,'awaken_filter':True} if not material else {})),
+             event=event,timeout=4,max_attempts=1,confirmations=2,
+             data={'gesture':'swipe','end':[x,end],'duration':350,'up':rewind,
+                   'before':o.facts.get('list_token',''),'awaken_scroll_v816':True})
+
+
 def gem_awakening(p,o):
     c,f,s=p.ctx,o.facts,o.state;init(c)
     if s=='material_warning':return tap('잠긴 보석 재료 안내 닫기',640,565,o,C('gem_awakening'))
@@ -234,7 +272,7 @@ def gem_awakening(p,o):
         if c.get('material_bottom'):
             c['gem_skip'].append(c['gem_target']['id']);c['gem_target']={}
             return tap('재료 부족 보석 건너뛰기',40,72,o,C('equipment'))
-        return scroll(o,(1160,340,570),'material_scroll')
+        return awaken_scroll(o,'material_scroll')
     if s=='home':return tap('영웅 관리',55,675,o,C('hero'))
     if s=='hero':return tap('장비 관리',740,694,o,C('equipment'))
     if s=='account':return tap('장비 관리',1150,139,o,C('equipment'))
@@ -250,10 +288,6 @@ def gem_awakening(p,o):
                      event='filter_open',timeout=3,max_attempts=1)
         action.source = C('equipment',gem_tab=True,awaken_filter=False,filter_menu=False)
         return action
-    if c.get('gem_reset'):
-        if c['bottom_hits']>=2:
-            c.update(gem_reset=False,bottom_hits=0,scroll_count=0)
-        else:return scroll(o,(930,300,580),'gem_reset_scroll',up=True)
     if not c.get('gem_seek'):
         kinds=('red','blue','green');available=[k for k in kinds if k not in c['gem_exhausted']]
         if not available:return Wait('각성 가능한 보석 검사 완료',completed=True)
@@ -269,17 +303,36 @@ def gem_awakening(p,o):
         if not visible['selected']:
             return A('균등 각성 대상 보석 선택',*visible['xy'],o,C('equipment',selected_gem=visible['xy']),event='gem_selected',delay=.12,timeout=2,max_attempts=2,on_timeout='gem_selection_failed')
         if f.get('myth_action'):
-            c.update(material_bottom=False,material_stalls=0)
+            c.update(material_bottom=False,material_stalls=0,material_scroll_count=0,
+                     material_scroll_hits=0,material_scroll_history=[])
             return tap('보석 신화각성 열기',335,688,o,C('gem_awakening'))
         c['gem_skip'].append(target['id']);c['gem_target']={};return Wait('신화각성 불가 보석 건너뛰기')
     choices=[g for g in f.get('gems',[]) if g['type']==c['gem_seek'] and g['id'] not in c['gem_skip']]
     if choices:
+        # A visible target of the currently least-awakened color needs no rewind.
         c['gem_target']=choices[0];return gem_awakening(p,o)
+    if c.get('gem_reset'):
+        if c['bottom_hits']>=2 or c.get('awaken_rewind_cycle') or c['scroll_count']>=12:
+            # If rewind did not converge, scan the current page forward but do not
+            # claim a missing color has been exhausted without covering its prefix.
+            incomplete=c['bottom_hits']<2
+            c.update(gem_reset=False,bottom_hits=0,scroll_count=0,
+                     awaken_partial_scan=incomplete,awaken_rewind_cycle=False,
+                     awaken_scroll_history=[])
+        else:
+            return awaken_scroll(o,'gem_reset_scroll',rewind=True)
     if c['bottom_hits']>=2:
+        if c.get('awaken_partial_scan'):
+            c['scan_error']=True
+            return Wait('각성 목록 상단 미확인 · 목록 처음으로 직접 이동 후 진행 초기화',protected=True)
         c['gem_exhausted'].append(c['gem_seek'])
-        c.update(gem_seek='',gem_reset=True,bottom_hits=0,scroll_count=0)
+        c.update(gem_seek='',gem_reset=True,bottom_hits=0,scroll_count=0,
+                 awaken_partial_scan=False,awaken_scroll_history=[])
         return Wait('해당 종류 재료 소진: 다음 색상 확인')
-    return scroll(o,(930,350,580),'gem_scroll')
+    if c['scroll_count']>=120 or c.get('awaken_forward_cycle'):
+        c['scan_error']=True
+        return Wait('각성 목록 이동 정체 · 화면 확인 필요',protected=True)
+    return awaken_scroll(o,'gem_scroll')
 
 
 def same_gem_page(before, after):
@@ -307,6 +360,27 @@ def same_gem_page(before, after):
 def completed(p,a,o):
     c=p.ctx;init(c);e=a.event
     if e=='reset_page':c.update(page=0,page_seen=[],bottom_hits=0,scroll_count=0,reset_scroll=p.mode!='gem_register')
+    if p.mode=='gem_awaken' and e in ('gem_scroll','gem_reset_scroll','material_scroll'):
+        before,after=awaken_page(a.source.facts),awaken_page(o.facts)
+        unchanged=same_awaken_page(before,after)
+        material=e=='material_scroll'
+        history_key='material_scroll_history' if material else 'awaken_scroll_history'
+        hits_key='material_scroll_hits' if material else 'bottom_hits'
+        count_key='material_scroll_count' if material else 'scroll_count'
+        history=c.setdefault(history_key,[])
+        # A-B-A oscillation is not confirmed exhaustion. End a rewind or stop a
+        # forward scan rather than issue the same gesture indefinitely.
+        cycle=not unchanged and any(same_awaken_page(x,after) for x in history[-4:])
+        history.append(before)
+        del history[:-4]
+        c[hits_key]=c.get(hits_key,0)+1 if unchanged else 0
+        c[count_key]=c.get(count_key,0)+1
+        if material:
+            if c[hits_key]>=2:c['material_bottom']=True
+            elif cycle or c[count_key]>=40:c['scan_error']=True
+        elif e=='gem_reset_scroll' and cycle:c['awaken_rewind_cycle']=True
+        elif e=='gem_scroll' and cycle:c['awaken_forward_cycle']=True
+        return
     if e in ('account_scroll','account_reset_scroll','gem_scroll','gem_reset_scroll','material_scroll'):
         unchanged=a.data.get('before')==o.facts.get('list_token','')
         if p.mode=='gem_register' and e=='account_scroll':
@@ -329,4 +403,6 @@ def completed(p,a,o):
         if t in c['gem_counts']:c['gem_counts'][t]+=1
         c['gem_turn']=(c['gem_turn']+1)%3
     elif e=='gem_awaken_return':
-        c.update(gem_target={},gem_seek='',gem_reset=True,bottom_hits=0,scroll_count=0)
+        c.update(gem_target={},gem_seek='',gem_reset=True,bottom_hits=0,scroll_count=0,
+                 awaken_partial_scan=False,awaken_rewind_cycle=False,awaken_forward_cycle=False,
+                 awaken_scroll_history=[])
