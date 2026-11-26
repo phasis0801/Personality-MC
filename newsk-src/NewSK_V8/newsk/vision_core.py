@@ -7,6 +7,7 @@ import json
 import cv2
 
 import numpy as np
+from .sale_notice import exclusive_sale_shortage
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -69,7 +70,7 @@ def strength_status(img):
 
 def sale_shortage(img):
  # Header and grade-independent end of message; verify the actual OK button.
- return all(seen(img,n) for n in ('sale_shortage_header','sale_shortage_body','sale_shortage_ok'))
+ return exclusive_sale_shortage(img) or all(seen(img,n) for n in ('sale_shortage_header','sale_shortage_body','sale_shortage_ok'))
 
 def sale_page(img):
  return seen(img,'sale_title') and not sale_shortage(img) and not any(seen(img,n) for n in ('sale_confirm','sale_done','sale_done_alt'))

@@ -1,0 +1,2 @@
+NewSK V8.1.14
+Recognize the exact exclusive-equipment no-normal-options shortage notice using its header, body and confirmation control. Reuse the existing safe sale-exhausted path: dismiss, return home, resume summons, without repeating the selection or counting another sale. Preserve V8.1.13 changes.
