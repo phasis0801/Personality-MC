@@ -113,6 +113,15 @@ class Engine:
             if pending and pending['action'].get('event') in ('gem_scroll','gem_reset_scroll') and pending['action'].get('kind')!='commit':
                 pending=None
             self.journal.event('resume','각성 아이콘 해시 오인 초기화 · 보석 문구 기준 하단 재확인')
+        if self.planner.mode=='gem_awaken' and not self.planner.ctx.get('awaken_gap_v8122'):
+            c=self.planner.ctx
+            c.update(awaken_gap_v8122=True,bottom_hits=0,scroll_count=0,
+                     awaken_scroll_history=[],awaken_forward_cycle=False,
+                     awaken_cycle_hits=0,awaken_rewind_cycle=False)
+            c.pop('scan_error',None)
+            if pending and pending['action'].get('event') in ('gem_scroll','gem_reset_scroll') and pending['action'].get('kind')!='commit':
+                pending=None
+            self.journal.event('resume','각성 목록 빈 공간 직접 검사 · 기존 스크롤 기록 초기화')
         if self.planner.mode == 'gem_register':
             c = self.planner.ctx
             if not c.get('gem_end_v816'):

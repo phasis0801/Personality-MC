@@ -1,0 +1,2 @@
+NewSK V8.1.22
+Direct visual bottom detection: when at least 60 pixels of continuous blue empty inventory are visible under the verified last gem row in both columns, immediately select the last gem without another swipe, even with stale cycle flags. Reject missed cards and retain existing scroll fallback for full viewports. On upgrade reset only obsolete scroll state; keep pending final transactions. Actual supplied screenshot measured 114px blank gap and target (812,441). Dark Knights excluded.

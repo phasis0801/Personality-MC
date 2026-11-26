@@ -375,7 +375,11 @@ def gem_awakening(p,o):
         return A('보석 분류 이동: '+AWAKEN_NAMES[active],140,AWAKEN_TAB_Y[active],o,
                  C('equipment',gem_tab=True,awaken_tab=active),event='awaken_tab_changed',
                  timeout=4,max_attempts=1)
-    if c.get('awaken_forward_cycle') or c['scroll_count']>=160:
+    # Explicit visual bottom evidence takes priority over historical motion
+    # heuristics, including an old cycle flag or scroll budget.
+    if f.get('awaken_bottom_gap',0)>=60 and f.get('gems') and not f.get('filter_menu'):
+        c.update(bottom_hits=2,awaken_forward_cycle=False,awaken_cycle_hits=0)
+    if c['bottom_hits']<2 and (c.get('awaken_forward_cycle') or c['scroll_count']>=160):
         return Wait('각성 목록 하단 이동 정체 · 화면 확인 필요',protected=True)
     if c['bottom_hits']<2:
         c['gem_target']={}

@@ -152,6 +152,32 @@ def gem_inventory(img):
     return out
 
 
+def awaken_bottom_gap(img,cards):
+    """Positive bottom evidence: uninterrupted empty inventory below last row."""
+    if img is None or img.shape[:2] != (720,1280) or not cards:
+        return 0
+    last_y=max(g['xy'][1] for g in cards)
+    start=last_y+65
+    end=620
+    if end-start<60:
+        return 0
+    for x in (230,617):
+        # Exclude animated icons, the account shortcut panel and list borders.
+        p=img[start:end,x+90:x+375].astype(np.int16)
+        b,g,r=cv2.split(p)
+        blank=(r<23)&(b>r+12)&(g>r+5)
+        if any(float(blank[i:i+8].mean())<.90 for i in range(0,len(blank),8)):
+            return 0
+        # Reject an undetected card in the last row's other column.
+        body=img[last_y-12:last_y+32,x+90:x+375].astype(np.int16)
+        b,g,r=cv2.split(body)
+        surface=(r>=25)&(np.abs(b-r)<=25)&(np.abs(g-r)<=18)
+        detected=any(abs(k['xy'][0]-(x+195))<=10 and abs(k['xy'][1]-last_y)<=10 for k in cards)
+        if detected != (float(surface.mean())>.50):
+            return 0
+    return end-start
+
+
 def flat_cells(img):
     """Find fully visible cards via the empty-slot header, including scrolled rows."""
     template=T['empty_cell'];h,w=template.shape[:2];out=[]
@@ -260,6 +286,7 @@ def enrich(img,state,facts,mode):
         facts['myth_action']=has(img,'gem_awaken_button')
         facts['gems']=gem_inventory(img) if facts['gem_tab'] else []
         facts['awaken_tab']=awakening_tab(img) if facts['gem_tab'] else -1
+        facts['awaken_bottom_gap']=awaken_bottom_gap(img,facts['gems']) if facts['gem_tab'] and facts['awaken_filter'] and not facts['filter_menu'] else 0
         # A blank inventory has no card titles or bright gem icons. Use this
         # only after the filter/tab is verified and the bottom has settled.
         patch=img[190:610,235:995]
