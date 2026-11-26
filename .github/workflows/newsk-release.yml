@@ -14,11 +14,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - name: Build verified release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-tk
           python newsk-release/build.py
       - name: Verify and publish
         env:
