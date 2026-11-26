@@ -61,7 +61,7 @@ class Engine:
         if (self.planner.mode == 'gem_awaken' and pending
                 and pending['action'].get('name') == '각성 재료 보석 선택'
                 and pending['action'].get('kind') != 'commit'
-                and 'warning_ignore' not in pending['action'].get('source',{}).get('facts',{})):
+                and pending['action'].get('event')!='gem_material_selected'):
             # Old material selection can be re-observed without replaying a tap.
             pending = None
             self.journal.event('resume','이전 재료 선택 명령 폐기 · 경고 무시 상태부터 확인')
@@ -462,6 +462,9 @@ class Engine:
                 return .02
             elapsed = self.clock() - self.pending['_sent']
             matched = obs.local and any(c.matches(obs) for c in action.expected)
+            if action.event=='gem_material_selected' and obs.state=='gem_awakening':
+                matched=(matched and obs.facts.get('material_selection_consistent') is not False
+                         and list(action.xy) in [m['xy'] for m in obs.facts.get('materials',[]) if m['selected']])
             if action.data.get('require_transition'):
                 receipt_token=action.data.get('result_token')
                 changed=(obs.facts.get('result_token')!=receipt_token if receipt_token and obs.state=='summon_result'
@@ -520,6 +523,9 @@ class Engine:
                 return .02
             if elapsed < action.timeout:
                 return .08 if self.planner.mode == 'gem_register' else .12
+            if action.event=='gem_material_selected':
+                # Selection is a toggle. Never resend an uncertain toggle.
+                return self._pause('재료 선택 결과 미확인 · 동일 보석 재클릭 금지 · 슬롯 확인 후 F6',obs)
             if action.kind == 'commit':
                 # Observing, reconnecting and receiving late results continue.
                 # The final command itself is NEVER replayed by a timeout/restart.

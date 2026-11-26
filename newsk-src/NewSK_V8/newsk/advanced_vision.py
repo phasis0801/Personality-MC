@@ -97,6 +97,24 @@ def materials(img):
     return out
 
 
+def awakening_materials(img):
+    # Actual selected card borders from the diagnostic, not the outside gutter.
+    rows=materials(img)
+    for row in rows:
+        y=row['xy'][1]-55
+        left=blue(img,(641,y-8,6,133))
+        right=blue(img,(1219,y-8,6,133))
+        top=blue(img,(660,y-13,548,5)) or blue(img,(660,y-11,548,5))
+        row['selected']=bool(left and right and top)
+    return rows
+
+
+def awakening_slot_count(img):
+    # Require the icon and luminous vertical frame independently.
+    return sum(colored_icon(img,(x,325,100,90)) and
+               blue(img,(edge+1,310,5,100)) for x,edge in ((177,158),(414,394)))
+
+
 def gem_inventory(img):
     out=[]
     for x in (230,617):
@@ -155,8 +173,13 @@ def special(img,mode):
     if has(img,'gem_result') and has(img,'result_exit'):
         return 'gem_awaken_result',{}
     if has(img,'gem_awakening_title'):
-        count=sum(colored_icon(img,(x,325,100,90)) for x in (177,414))
-        return 'gem_awakening',{'material_count':count,'materials':materials(img),'list_token':token(img,(650,145,565,455)),
+        count=awakening_slot_count(img)
+        rows=awakening_materials(img)
+        selected=[r['xy'] for r in rows if r['selected']]
+        return 'gem_awakening',{'material_count':count,'materials':rows,
+                                'selected_materials':selected,
+                                'material_selection_consistent':len(selected)<=count,
+                                'list_token':token(img,(650,145,565,455)),
                                 'awaken_page_signature':awaken_list_signature(img,material=True),
                                 'warning_ignore':gem_warning_ignore(img)}
     if has(img,'transcend_title'):

@@ -272,13 +272,24 @@ def gem_awakening(p,o):
             action.source=C('gem_awakening',warning_ignore=False)
             return action
         count=f.get('material_count',0)
+        rows=f.get('materials',[])
+        selected=[m['xy'] for m in rows if m['selected']]
+        if f.get('material_selection_consistent') is False or len(selected)>count:
+            return Wait('재료 선택 테두리와 슬롯 상태 불일치 · 화면 재확인',protected=True)
         if count==2:
             return tap('보석 신화각성 시작',460,690,o,C('gem_awaken_result'),kind='commit',delay=.2,
-                       timeout=30,event='gem_awakened')
-        choices=[m for m in f.get('materials',[]) if not m['selected']]
+                       timeout=30,event='gem_awakened',confirmations=2)
+        last=c.get('gem_material_last')
+        if count==1 and last and last not in selected:
+            return Wait('직전 재료 선택 테두리 재확인 · 같은 보석 재클릭 금지',protected=True)
+        choices=[m for m in rows if not m['selected'] and m['xy']!=last]
         if choices and not c.get('material_bottom'):
-            return A('각성 재료 보석 선택',*choices[0]['xy'],o,C(s,material_count=count+1),C('material_warning'),
-                     timeout=2,max_attempts=1,on_timeout='material_stalled')
+            xy=choices[0]['xy']
+            action=A('각성 재료 보석 선택',*xy,o,C(s,material_count=count+1),C('material_warning'),
+                     timeout=5,max_attempts=1,confirmations=2,event='gem_material_selected',
+                     data={'material_xy':xy})
+            action.source=C(s,warning_ignore=True,material_count=count)
+            return action
         if c.get('material_bottom'):
             c['gem_skip'].append(c['gem_target']['id']);c['gem_target']={}
             return tap('재료 부족 보석 건너뛰기',40,72,o,C('equipment'))
@@ -314,7 +325,7 @@ def gem_awakening(p,o):
             return A('균등 각성 대상 보석 선택',*visible['xy'],o,C('equipment',selected_gem=visible['xy']),event='gem_selected',delay=.12,timeout=2,max_attempts=2,on_timeout='gem_selection_failed')
         if f.get('myth_action'):
             c.update(material_bottom=False,material_stalls=0,material_scroll_count=0,
-                     material_scroll_hits=0,material_scroll_history=[])
+                     material_scroll_hits=0,material_scroll_history=[],gem_material_last=None)
             return tap('보석 신화각성 열기',335,688,o,C('gem_awakening'))
         c['gem_skip'].append(target['id']);c['gem_target']={};return Wait('신화각성 불가 보석 건너뛰기')
     choices=[g for g in f.get('gems',[]) if g['type']==c['gem_seek'] and g['id'] not in c['gem_skip']]
@@ -370,6 +381,10 @@ def same_gem_page(before, after):
 def completed(p,a,o):
     c=p.ctx;init(c);e=a.event
     if e=='reset_page':c.update(page=0,page_seen=[],bottom_hits=0,scroll_count=0,reset_scroll=p.mode!='gem_register')
+    if p.mode=='gem_awaken' and e=='gem_material_selected':
+        if o.state=='gem_awakening':
+            c['gem_material_last']=list(a.xy)
+        return
     if p.mode=='gem_awaken' and e in ('gem_scroll','gem_reset_scroll','material_scroll'):
         before,after=awaken_page(a.source.facts),awaken_page(o.facts)
         unchanged=same_awaken_page(before,after)
@@ -386,6 +401,7 @@ def completed(p,a,o):
         c[hits_key]=c.get(hits_key,0)+1 if unchanged else 0
         c[count_key]=c.get(count_key,0)+1
         if material:
+            if not unchanged:c['gem_material_last']=None
             if c[hits_key]>=2:c['material_bottom']=True
             elif cycle or c[count_key]>=40:c['scan_error']=True
         elif e=='gem_reset_scroll' and cycle:c['awaken_rewind_cycle']=True

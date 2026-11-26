@@ -1,0 +1,2 @@
+NewSK V8.1.18
+- Gem awakening: detect actual selected material card borders and independently confirm filled slots. Verify the specific selected card and count on two observations; never replay an ambiguous selection toggle. Preserve balanced awakening target counts and existing pending final transaction safety.
