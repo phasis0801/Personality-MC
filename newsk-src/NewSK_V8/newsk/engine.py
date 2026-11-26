@@ -34,6 +34,9 @@ class Engine:
         self._network_attempts = 0
         self._network_started = None
         self._pause_reason = ''
+        self._navigation_key = None
+        self._navigation_repeat = 0
+        self._navigation_reported = False
         self._entry_previous = None
         self._entry_frames = 0
         self._entry_stable_since = None
@@ -55,6 +58,13 @@ class Engine:
             return
         self.planner.ctx = saved['context']
         pending = saved.get('pending')
+        if (self.planner.mode == 'gem_awaken' and pending
+                and pending['action'].get('name') == '각성 재료 보석 선택'
+                and pending['action'].get('kind') != 'commit'
+                and 'warning_ignore' not in pending['action'].get('source',{}).get('facts',{})):
+            # Old material selection can be re-observed without replaying a tap.
+            pending = None
+            self.journal.event('resume','이전 재료 선택 명령 폐기 · 경고 무시 상태부터 확인')
         if (self.planner.mode == 'gem_awaken' and pending
                 and pending['action'].get('event') == 'filter_open'
                 and pending['action'].get('kind') != 'commit'
@@ -173,6 +183,16 @@ class Engine:
         self.planner.completed(action, obs)
         self.pending = None
         self._matches = self._source_frames = 0
+        # A sequence of acknowledged navigation inputs is not necessarily progress.
+        # Watch repeated scroll/selection/open actions separately from receipt timers.
+        key = ((self.planner.mode, action.name, obs.state)
+               if action.kind != 'commit' else None)
+        if key is not None and key == self._navigation_key:
+            self._navigation_repeat += 1
+        else:
+            self._navigation_key = key
+            self._navigation_repeat = 1 if key is not None else 0
+            self._navigation_reported = False
         self.last_progress = self.wait_since = self.clock()
         self.failures = 0
         self._save(force=True)
@@ -527,6 +547,17 @@ class Engine:
             return self._recover(action.name, obs)
         if self.planner.mode == 'soul' and obs.local and obs.state in ('hero_inventory_full','hero_overflow','equipment_full'):
             return self._pause('단순 소환 반복: 인벤토리 부족 · 정리 후 F6',obs)
+        # Do not wait for the normal inactivity timer when navigation keeps
+        # completing the same step. This is advisory, and never overrides a commit.
+        if (self._navigation_repeat >= 8 and self.advisor and obs.local
+                and obs.image is not None and obs.state not in UNKNOWN_STATES):
+            if not self._navigation_reported:
+                self.journal.event('ai_watchdog','동일 탐색 명령 8회 반복 · AI 복구 진단 요청',
+                                   action=self._navigation_key[1])
+                self._navigation_reported = True
+            self._ai(obs)
+            if self.pending is not None:
+                return .5
         result = self.planner.plan(obs)
         if isinstance(result, Wait):
             self._save()

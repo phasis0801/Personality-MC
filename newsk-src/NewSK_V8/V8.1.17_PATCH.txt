@@ -1,0 +1,3 @@
+NewSK V8.1.17
+- Gem awakening: verify warning-ignore switch is on before selecting two materials and starting awakening; preserve balanced target choice.
+- AI: diagnose repeated acknowledged navigation after eight same commands, log start/blocked reason and active settings, preserve hourly budget, 60s cooldown and transaction guards. No external API test or live emulator validation.

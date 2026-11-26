@@ -334,6 +334,7 @@ class App:
                                     lambda text: self.post('status', text), advisor)
                     engine.restore()
                     self.engine = engine
+                    journal.event('ai', f'AI 화면 판단 {"ON" if cfg["ai_enabled"] else "OFF"} · 자동 복구 {"ON" if cfg["ai_recovery"] else "OFF"} · API 키 {"설정됨" if key else "없음"}')
                     if cfg['ai_enabled'] and not key:
                         journal.event('ai', 'API 키가 없어 로컬 복구만 사용합니다.')
                     engine.run()

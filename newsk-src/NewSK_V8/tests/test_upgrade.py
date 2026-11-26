@@ -190,9 +190,14 @@ class Workflows(unittest.TestCase):
     def test_gem_warning_then_result_and_rotate(self):
         p=Planner('gem_awaken');workflows.init(p.ctx)
         p.ctx.update(gem_reset=False,gem_seek='green',gem_target={'type':'green','id':'x','xy':[425,271]})
-        a=p.plan(screen('080249','gem_awaken'));self.assertIn(C('material_warning').states[0],a.expected[1].states)
+        first=screen('080249','gem_awaken')
+        self.assertIs(first.facts['warning_ignore'],False)
+        a=p.plan(first);self.assertEqual(a.name,'경고 무시 켜기')
+        first.facts['warning_ignore']=True
+        a=p.plan(first);self.assertIn(C('material_warning').states[0],a.expected[1].states)
         a=p.plan(screen('080303','gem_awaken'));self.assertEqual(a.xy,(640,533))
-        a=p.plan(screen('080321','gem_awaken'));self.assertEqual(a.kind,'commit')
+        full=screen('080321','gem_awaken');full.facts['warning_ignore']=True
+        a=p.plan(full);self.assertEqual(a.kind,'commit')
         p.completed(a,screen('080335','gem_awaken'));self.assertEqual(p.ctx['gem_counts']['green'],1)
         a=p.plan(screen('080335','gem_awaken'));p.completed(a,screen('080227','gem_awaken'))
         self.assertEqual(p.ctx['gem_target'],{});self.assertTrue(p.ctx['gem_reset'])

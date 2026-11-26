@@ -109,6 +109,13 @@ class Advisor:
         self.busy = False
         self.result = None
         self.lock = threading.Lock()
+        self.last_block_reason = ''
+
+    def _blocked(self, reason):
+        if self.last_block_reason != reason:
+            self.last_block_reason = reason
+            self.log('AI 진단 대기: ' + reason)
+        return False
 
     def payload(self, obs, mode, phase, pending):
         ok, buf = cv2.imencode('.jpg', obs.image, [cv2.IMWRITE_JPEG_QUALITY, 90])
@@ -154,26 +161,36 @@ class Advisor:
         return json.loads(raw)
 
     def request(self, obs, mode, phase, pending):
-        if not self.enabled or not self.key or obs.image is None:
-            return False
+        if not self.enabled:
+            return self._blocked('AI 화면 판단 비활성화')
+        if not self.key:
+            return self._blocked('API 키 없음')
+        if obs.image is None:
+            return self._blocked('전송할 화면 없음')
         now = self.clock()
         with self.lock:
             while self.calls and now - self.calls[0] >= 3600:
                 self.calls.popleft()
             same = obs.fingerprint == self.last_fingerprint
             retry = same and self.retry_at is not None
-            if self.busy or len(self.calls) >= self.max_per_hour:
-                return False
+            if self.busy:
+                return self._blocked('이전 API 요청 처리 중')
+            if len(self.calls) >= self.max_per_hour:
+                return self._blocked('시간당 호출 한도 도달')
             if retry:
-                if now < self.retry_at: return False
-            elif now - self.last_call < 60 or same:
-                return False
+                if now < self.retry_at: return self._blocked('API 재시도 간격 대기')
+            elif now - self.last_call < 60:
+                return self._blocked('최소 60초 호출 간격')
+            elif same:
+                return self._blocked('동일 화면 재호출 제한')
             if not same: self.retry_count = 0
             self.retry_at = None
             self.busy = True
             self.last_call = now
             self.last_fingerprint = obs.fingerprint
             self.calls.append(now)
+        self.last_block_reason = ''
+        self.log(f'AI API 요청 시작 · {self.provider}/{self.model} · {mode}/{obs.state} · 자동 복구 {"ON" if self.recovery else "OFF"}')
         image = obs.image.copy()
 
         def worker():

@@ -59,7 +59,7 @@ class AwakenScrollTests(unittest.TestCase):
     def test_material_scroll_does_not_pollute_inventory_counter(self):
         p=Planner('gem_awaken');workflows.init(p.ctx)
         p.ctx.update(gem_target={'type':'red','id':'r'},bottom_hits=1,scroll_count=7)
-        o=Observation('gem_awakening',dict(material_count=0,materials=[],list_token='m'))
+        o=Observation('gem_awakening',dict(material_count=0,materials=[],list_token='m',warning_ignore=True))
         a=p.plan(o)
         self.assertEqual(a.event,'material_scroll')
         p.completed(a,o);p.completed(a,o)

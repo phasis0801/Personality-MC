@@ -261,6 +261,16 @@ def gem_awakening(p,o):
     if s=='gem_awakening':
         if not c.get('gem_target'):
             return tap('각성 대상 분류부터 확인',40,72,o,C('equipment'))
+        # Explicitly enable the requested in-game warning-ignore switch before
+        # choosing either material. Never toggle an already enabled switch.
+        warning=f.get('warning_ignore')
+        if warning is None:
+            return Wait('경고 무시 스위치 상태 확인 중',protected=True)
+        if warning is False:
+            action=tap('경고 무시 켜기',1145,144,o,C('gem_awakening',warning_ignore=True),
+                       event='gem_warning_on',timeout=4,max_attempts=1)
+            action.source=C('gem_awakening',warning_ignore=False)
+            return action
         count=f.get('material_count',0)
         if count==2:
             return tap('보석 신화각성 시작',460,690,o,C('gem_awaken_result'),kind='commit',delay=.2,

@@ -56,6 +56,20 @@ def blue(img, box):
     return float(np.mean((b>155)&(g>110)&(b>r+45)))>.30
 
 
+def gem_warning_ignore(img):
+    # The round lamp at the left of the warning-ignore switch is dark when off,
+    # and illuminated cyan when on. Inspect its interior, not the blue frame.
+    p=img[103:122,1081:1100].astype(float)
+    if p.shape[:2]!=(19,19):
+        return None
+    b,g,r=cv2.split(p)
+    if float(np.mean((b>115)&(g>80)&(b>r+35)))>.35:
+        return True
+    if float(p.mean())<42 and float(np.mean((b>115)&(g>80)))<.10:
+        return False
+    return None
+
+
 def colored_icon(img,box):
     x,y,w,h=box;p=img[y:y+h,x:x+w]
     hsv=cv2.cvtColor(p,cv2.COLOR_BGR2HSV)
@@ -143,7 +157,8 @@ def special(img,mode):
     if has(img,'gem_awakening_title'):
         count=sum(colored_icon(img,(x,325,100,90)) for x in (177,414))
         return 'gem_awakening',{'material_count':count,'materials':materials(img),'list_token':token(img,(650,145,565,455)),
-                                'awaken_page_signature':awaken_list_signature(img,material=True)}
+                                'awaken_page_signature':awaken_list_signature(img,material=True),
+                                'warning_ignore':gem_warning_ignore(img)}
     if has(img,'transcend_title'):
         count=sum(colored_icon(img,(x,275,80,85)) for x in (70,180,290,400,510))
         return 'transcend',{'material_count':count,'materials':materials(img),
