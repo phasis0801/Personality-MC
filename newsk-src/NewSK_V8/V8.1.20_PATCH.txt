@@ -1,0 +1,2 @@
+NewSK V8.1.20
+Fix the 03:57:08 gem awakening report: after a successful awakening, the inventory bounced by 6 pixels and the scanner falsely stopped on an A-B-A cycle. Compare last-row identities together with card positions and a bounded image tolerance; two stationary swipes permit bottom selection. Clear old cycle state once on upgrade; keep confirmed counts, current category and pending final transactions. Dark Knights remains excluded.

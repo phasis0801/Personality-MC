@@ -216,28 +216,40 @@ def mark_upgrade(c, facts=None):
 
 
 def awaken_page(f):
-    # Omit volatile IDs and selection glow. Retain geometry and stat types.
+    # The last row's stable card IDs distinguish end bounce from actual motion.
+    cards=f.get('gems',f.get('materials',[]))
+    bottom=[]
+    if cards and 'gems' in f:
+        lowest=max(g['xy'][1] for g in cards)
+        bottom=sorted([[g['xy'][0],g.get('id','')] for g in cards if lowest-g['xy'][1]<=10])
     return {'signature': f.get('awaken_page_signature',''),
-            'token': f.get('list_token',''),
-            'cards': sorted([[*g['xy'],g.get('type','')] for g in
-                             f.get('gems',f.get('materials',[]))])}
+            'token': f.get('list_token',''), 'bottom': bottom,
+            'cards': sorted([[*g['xy'],g.get('type','')] for g in cards])}
 
 
 def same_awaken_page(a,b):
+    old,new=a.get('cards',[]),b.get('cards',[])
+    if len(old)!=len(new) or any(abs(u[0]-v[0])>6 or abs(u[1]-v[1])>8 or u[2]!=v[2]
+                                for u,v in zip(old,new)):
+        return False
+    tail_a,tail_b=a.get('bottom',[]),b.get('bottom',[])
+    identified=bool(tail_a and tail_b and all(g[1] for g in tail_a+tail_b))
+    same_tail=identified and tail_a==tail_b
+    if identified and not same_tail:
+        return False
     if a.get('token') and a['token']==b.get('token'):
         return True
     x,y=a.get('signature'),b.get('signature')
     if not x or not y:
         return False
-    old,new=a.get('cards',[]),b.get('cards',[])
-    if len(old)!=len(new) or any(abs(u[0]-v[0])>6 or abs(u[1]-v[1])>8 or u[2]!=v[2]
-                                for u,v in zip(old,new)):
-        return False
     try:
         x,y=bytes.fromhex(x),bytes.fromhex(y)
     except (TypeError,ValueError):
         return False
-    return len(x)==len(y)==1344 and sum(abs(u-v) for u,v in zip(x,y))/len(x)<=4.5
+    # A small elastic bounce shifts all rows together by a few pixels. A higher
+    # pixel tolerance is justified only when the last card identities agree.
+    limit=10.0 if same_tail else 4.5
+    return len(x)==len(y)==1344 and sum(abs(u-v) for u,v in zip(x,y))/len(x)<=limit
 
 
 def awaken_scroll(o,event,rewind=False):

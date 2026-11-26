@@ -95,6 +95,15 @@ class Engine:
             if pending and pending['action'].get('event') in ('gem_scroll','gem_reset_scroll','material_scroll') and pending['action'].get('kind')!='commit':
                 pending=None
                 self.journal.event('resume','이전 각성 스크롤 명령 폐기 · 현재 보석 목록 재검사')
+        if self.planner.mode=='gem_awaken' and not self.planner.ctx.get('awaken_bounce_v8120'):
+            c=self.planner.ctx
+            c.update(awaken_bounce_v8120=True,bottom_hits=0,scroll_count=0,
+                     awaken_scroll_history=[],awaken_forward_cycle=False,
+                     awaken_rewind_cycle=False)
+            c.pop('scan_error',None)
+            if pending and pending['action'].get('event') in ('gem_scroll','gem_reset_scroll') and pending['action'].get('kind')!='commit':
+                pending=None
+            self.journal.event('resume','각성 목록 반동 오인 기록 초기화 · 현재 분류에서 하단 재확인')
         if self.planner.mode == 'gem_register':
             c = self.planner.ctx
             if not c.get('gem_end_v816'):
