@@ -1,0 +1,2 @@
+NewSK V8.1.21
+Fix the five 04:05–04:08 gem awakening reports: animated icons altered card IDs even though all 30 diagnostic PNGs had identical card text. Use card-relative title/stat/option text identities, tolerate coherent small elastic displacement, vary the second bottom probe, and recheck transient cycles before stopping. Clear obsolete scroll checkpoint once; preserve confirmed counts and pending commits. No live emulator validation.

@@ -126,6 +126,15 @@ def awakening_tab(img):
     return active[0] if len(active)==1 else -1
 
 
+def gem_card_text_id(img,x,y):
+    # x/y are the left column and detected title row origin. Exclude the
+    # animated gem icon, card edges, selection glow and surrounding background.
+    patch=img[y+2:y+95,x+90:x+375]
+    gray=cv2.cvtColor(patch,cv2.COLOR_BGR2GRAY)
+    stable=cv2.resize(gray,(56,18),interpolation=cv2.INTER_AREA)
+    return hashlib.sha256(stable.tobytes()).hexdigest()[:16]
+
+
 def gem_inventory(img):
     out=[]
     for x in (230,617):
@@ -138,7 +147,8 @@ def gem_inventory(img):
             # physical last card, not the last recognized stat, is the target.
             out.append({'xy':[x+195,y+60], 'type':category or 'unknown',
                         'selected':blue(img,(x-2,y-7,7,110)),
-                        'id':token(img,(x+5,y+5,375,105))})
+                        'id':token(img,(x+5,y+5,375,105)),
+                        'text_id':gem_card_text_id(img,x,y)})
     return out
 
 

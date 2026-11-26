@@ -224,13 +224,28 @@ def awaken_page(f):
         bottom=sorted([[g['xy'][0],g.get('id','')] for g in cards if lowest-g['xy'][1]<=10])
     return {'signature': f.get('awaken_page_signature',''),
             'token': f.get('list_token',''), 'bottom': bottom,
+            'text_cards':sorted([[*g['xy'],g.get('text_id','')] for g in cards]),
             'cards': sorted([[*g['xy'],g.get('type','')] for g in cards])}
 
 
 def same_awaken_page(a,b):
     old,new=a.get('cards',[]),b.get('cards',[])
-    if len(old)!=len(new) or any(abs(u[0]-v[0])>6 or abs(u[1]-v[1])>8 or u[2]!=v[2]
-                                for u,v in zip(old,new)):
+    if len(old)!=len(new):
+        return False
+    ta,tb=a.get('text_cards',[]),b.get('text_cards',[])
+    # Live inventory observations now have stable, card-relative text IDs.
+    # Do not veto identical text/geometry merely because animated icon IDs
+    # differ. A changed option line is real content movement, not a bounce.
+    if (ta and tb and len(ta)==len(tb)==len(old)
+            and all(v[2] for v in ta+tb)):
+        offsets=[v[1]-u[1] for u,v in zip(ta,tb)]
+        return (all(abs(u[0]-v[0])<=6 and u[2]==v[2]
+                    for u,v in zip(ta,tb))
+                and max(map(abs,offsets))<=14
+                and max(offsets)-min(offsets)<=4)
+    # Legacy observations and material lists keep the conservative comparison.
+    if any(abs(u[0]-v[0])>6 or abs(u[1]-v[1])>8 or u[2]!=v[2]
+           for u,v in zip(old,new)):
         return False
     tail_a,tail_b=a.get('bottom',[]),b.get('bottom',[])
     identified=bool(tail_a and tail_b and all(g[1] for g in tail_a+tail_b))
@@ -271,7 +286,7 @@ AWAKEN_NAMES=('전체','다크나이츠','구사황','사황','보스전','세�
 
 def reset_awaken_bottom(c):
     c.update(gem_reset=False,bottom_hits=0,scroll_count=0,
-             awaken_scroll_history=[],awaken_forward_cycle=False,
+             awaken_scroll_history=[],awaken_forward_cycle=False,awaken_cycle_hits=0,
              awaken_rewind_cycle=False,awaken_partial_scan=False)
 
 
@@ -364,7 +379,12 @@ def gem_awakening(p,o):
         return Wait('각성 목록 하단 이동 정체 · 화면 확인 필요',protected=True)
     if c['bottom_hits']<2:
         c['gem_target']={}
-        return awaken_scroll(o,'gem_scroll')
+        action=awaken_scroll(o,'gem_scroll')
+        if c['bottom_hits']==1:
+            # A second, different-length downward probe reduces the chance
+            # of mistaking repeating rows for a true bottom.
+            action.data['end']=[500,370]
+        return action
     cards=f.get('gems',[])
     if not cards:
         if f.get('awaken_empty') is True:
@@ -439,7 +459,17 @@ def completed(p,a,o):
             if c[hits_key]>=2:c['material_bottom']=True
             elif cycle or c[count_key]>=40:c['scan_error']=True
         elif e=='gem_reset_scroll' and cycle:c['awaken_rewind_cycle']=True
-        elif e=='gem_scroll' and cycle:c['awaken_forward_cycle']=True
+        elif e=='gem_scroll':
+            has_text=bool(after.get('text_cards') and all(v[2] for v in after['text_cards']))
+            if unchanged:
+                c.update(awaken_cycle_hits=0,awaken_forward_cycle=False)
+            elif cycle:
+                c['awaken_cycle_hits']=c.get('awaken_cycle_hits',0)+1
+                # Real text-identified pages may transiently bounce. Allow two
+                # extra probes, but retain a hard stop for a persistent cycle.
+                c['awaken_forward_cycle']=not has_text or c['awaken_cycle_hits']>=3
+            else:
+                c.update(awaken_cycle_hits=0,awaken_forward_cycle=False)
         return
     if e in ('account_scroll','account_reset_scroll','gem_scroll','gem_reset_scroll','material_scroll'):
         unchanged=a.data.get('before')==o.facts.get('list_token','')
