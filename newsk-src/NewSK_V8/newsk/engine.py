@@ -122,6 +122,21 @@ class Engine:
             if pending and pending['action'].get('event') in ('gem_scroll','gem_reset_scroll') and pending['action'].get('kind')!='commit':
                 pending=None
             self.journal.event('resume','각성 목록 빈 공간 직접 검사 · 기존 스크롤 기록 초기화')
+        if self.planner.mode=='gem_awaken' and not self.planner.ctx.get('awaken_once_v8123'):
+            c=self.planner.ctx
+            c['awaken_once_v8123']=True
+            active=c.get('awaken_active_tab')
+            target=c.get('gem_target') or {}
+            scanned=c.setdefault('awaken_bottom_tabs',[])
+            if (active in (2,3,4,5,6,7) and active not in scanned
+                    and (c.get('bottom_hits',0)>=2
+                         or (target.get('bottom_rule_v819') and target.get('tab')==active))):
+                scanned.append(active)
+            if active in scanned:
+                c.update(bottom_hits=2,awaken_forward_cycle=False,awaken_cycle_hits=0)
+                if pending and pending['action'].get('event') in ('gem_scroll','gem_reset_scroll') and pending['action'].get('kind')!='commit':
+                    pending=None
+            self.journal.event('resume','각성 그룹별 최초 하단 탐색 기록 유지 · 반복 스크롤 방지')
         if self.planner.mode == 'gem_register':
             c = self.planner.ctx
             if not c.get('gem_end_v816'):

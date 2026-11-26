@@ -1,0 +1,2 @@
+NewSK V8.1.23
+Mode 10: persist the initial bottom traversal per gem category; after each awakening result, select the last visible gem again without issuing another scroll for the same category. A different eligible category receives its own initial traversal. Keep existing material 1/2 selection, warning-ignore, empty bottom detection, and Dark Knights exclusion. Migrate confirmed bottom receipts from previous checkpoints; preserve unresolved final commits. Assumes the game preserves the viewport after awakening; no live emulator validation.

@@ -290,6 +290,15 @@ def reset_awaken_bottom(c):
              awaken_rewind_cycle=False,awaken_partial_scan=False)
 
 
+def mark_awaken_bottom(c,tab):
+    # One initial descent per category, not per awakening. Checkpoint this
+    # receipt along with the next action so returning from the result preserves it.
+    scanned=c.setdefault('awaken_bottom_tabs',[])
+    if tab in AWAKEN_TABS and tab not in scanned:
+        scanned.append(tab)
+    c.update(bottom_hits=2,awaken_forward_cycle=False,awaken_cycle_hits=0)
+
+
 def next_awaken_tab(c):
     tab=c.get('awaken_active_tab')
     done=c.setdefault('awaken_done_tabs',[])
@@ -377,8 +386,14 @@ def gem_awakening(p,o):
                  timeout=4,max_attempts=1)
     # Explicit visual bottom evidence takes priority over historical motion
     # heuristics, including an old cycle flag or scroll budget.
-    if f.get('awaken_bottom_gap',0)>=60 and f.get('gems') and not f.get('filter_menu'):
+    if active in c.get('awaken_bottom_tabs',[]):
+        # The game retains the category's viewport after awakening. Do not
+        # send any more scroll commands for a category already scanned.
         c.update(bottom_hits=2,awaken_forward_cycle=False,awaken_cycle_hits=0)
+    elif f.get('awaken_bottom_gap',0)>=60 and f.get('gems') and not f.get('filter_menu'):
+        mark_awaken_bottom(c,active)
+    elif c['bottom_hits']>=2:
+        mark_awaken_bottom(c,active)
     if c['bottom_hits']<2 and (c.get('awaken_forward_cycle') or c['scroll_count']>=160):
         return Wait('각성 목록 하단 이동 정체 · 화면 확인 필요',protected=True)
     if c['bottom_hits']<2:
@@ -497,5 +512,11 @@ def completed(p,a,o):
         if t in c['gem_counts']:c['gem_counts'][t]+=1
         c['gem_turn']=(c['gem_turn']+1)%3
     elif e=='gem_awaken_return':
+        active=c.get('awaken_active_tab')
         c.update(gem_target={},gem_seek='',gem_material_last=None)
-        reset_awaken_bottom(c)
+        # Retain the group's initial bottom receipt, while clearing only the
+        # transient selection state. A new group has its own initial scan.
+        if active in c.get('awaken_bottom_tabs',[]):
+            mark_awaken_bottom(c,active)
+        else:
+            reset_awaken_bottom(c)
