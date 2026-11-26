@@ -137,6 +137,15 @@ class Engine:
                 if pending and pending['action'].get('event') in ('gem_scroll','gem_reset_scroll') and pending['action'].get('kind')!='commit':
                     pending=None
             self.journal.event('resume','각성 그룹별 최초 하단 탐색 기록 유지 · 반복 스크롤 방지')
+        if self.planner.mode in ('gem_awaken','gem_register','breakthrough') and not self.planner.ctx.get('scroll_probe_upgrade_v8126'):
+            c=self.planner.ctx
+            c['scroll_probe_upgrade_v8126']=True
+            c.pop('scroll_guard_v8126',None)
+            if self.planner.mode=='gem_awaken' and c.get('awaken_active_tab') not in c.get('awaken_bottom_tabs',[]):
+                c.update(awaken_forward_cycle=False,awaken_cycle_hits=0)
+            if pending and pending['action'].get('event') in ('account_scroll','account_reset_scroll','material_scroll','gem_scroll','gem_reset_scroll') and pending['action'].get('kind')!='commit':
+                pending=None
+            self.journal.event('resume','스크롤 정체 재검증 적용 · 기존 그룹 도달 및 거래 기록 유지')
         if self.planner.mode=='gem_awaken' and not self.planner.ctx.get('awaken_short_gap_v8125'):
             c=self.planner.ctx
             c['awaken_short_gap_v8125']=True

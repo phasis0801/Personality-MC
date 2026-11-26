@@ -457,6 +457,79 @@ def same_breakthrough_page(before,after,material=False):
     return bool(before.get('list_token') and before['list_token']==after.get('list_token'))
 
 
+def scroll_scope(p, action):
+    f=action.source.facts
+    return [p.mode,action.event, list(action.source.states),f.get('row'),f.get('column'),
+            f.get('selected_grid'),f.get('awaken_tab'),f.get('material_count'),
+            bool(action.data.get('up'))]
+
+
+def scroll_sample(f):
+    return {k:f[k] for k in ('list_token','scroll_text_signature','gem_page_signature',
+            'awaken_page_signature','cells','gems','materials','right_cards',
+            'row','column','selected_grid','grouped','gem_tab','equipment_tab',
+            'awaken_tab','material_count') if k in f}
+
+
+def similar_scroll_sample(p,a,b,event):
+    if not same_scroll_scope(a,b) or a.get('awaken_tab')!=b.get('awaken_tab'):
+        return False
+    if p.mode=='gem_awaken':
+        if same_awaken_page(awaken_page(a),awaken_page(b)):return True
+        keys=('awaken_page_signature',)
+    elif p.mode=='gem_register':
+        if same_gem_page(a,b):return True
+        keys=('scroll_text_signature','gem_page_signature')
+    else:
+        if same_breakthrough_page(a,b,event=='material_scroll'):return True
+        keys=('scroll_text_signature',)
+    # This relaxed comparison is ONLY for choosing a different gesture, not
+    # for deciding the actual end or marking a list complete.
+    for k in keys:
+        d=signature_distance(a.get(k,''),b.get(k,''))
+        if d is not None and d<=10:return True
+    return False
+
+
+def observe_scroll(p,a,o):
+    c=p.ctx
+    if a.data.get('gesture')!='swipe':
+        c.pop('scroll_guard_v8126',None)
+        return
+    scope=scroll_scope(p,a)
+    old=c.get('scroll_guard_v8126',{})
+    if old.get('scope')!=scope:
+        old={'scope':scope,'stalls':0,'history':[],'probe_failed':False}
+    before,after=scroll_sample(a.source.facts),scroll_sample(o.facts)
+    hist=old.get('history',[])
+    stalled=any(similar_scroll_sample(p,x,after,a.event) for x in [before]+hist[-4:])
+    old['stalls']=old.get('stalls',0)+1 if stalled else 0
+    old['probe_failed']=bool(a.data.get('scroll_probe_v8126') and stalled)
+    old['history']=(hist+[before])[-4:] if stalled else [before]
+    c['scroll_guard_v8126']=old
+
+
+def prepare_scroll(p,a):
+    if not isinstance(a,Action) or a.data.get('gesture')!='swipe':
+        return a
+    old=p.ctx.get('scroll_guard_v8126',{})
+    if old.get('scope')!=scroll_scope(p,a):
+        return a
+    if old.get('probe_failed'):
+        return Wait('스크롤 길이 변경 후에도 이동 정체 · 화면 확인 필요',protected=True)
+    if old.get('stalls',0)>=5:
+        x,y=a.xy
+        end=a.data['end']
+        delta=end[1]-y
+        # Shorten within the original safe list region, preserving direction.
+        if end[0]==x and abs(delta)>=120:
+            a.data['end']=[x,y+int(delta*.55)]
+            a.data['duration']=max(250,min(600,a.data.get('duration',600)))
+            a.data['scroll_probe_v8126']=True
+            a.name+=' · 정체 5회, 짧은 드래그 재검증'
+    return a
+
+
 def same_gem_page(before, after):
     if not same_scroll_scope(before,after):return False
     # Compare visible geometry and the whole text area, even on pages with
@@ -484,6 +557,7 @@ def same_gem_page(before, after):
 
 def completed(p,a,o):
     c=p.ctx;init(c);e=a.event
+    observe_scroll(p,a,o)
     if e=='reset_page':c.update(page=0,page_seen=[],bottom_hits=0,scroll_count=0,reset_scroll=p.mode!='gem_register')
     if p.mode=='gem_awaken' and e=='awaken_tab_changed':
         reset_awaken_bottom(c)
@@ -521,7 +595,12 @@ def completed(p,a,o):
                 c['awaken_cycle_hits']=c.get('awaken_cycle_hits',0)+1
                 # Real text-identified pages may transiently bounce. Allow two
                 # extra probes, but retain a hard stop for a persistent cycle.
-                c['awaken_forward_cycle']=not has_text or c['awaken_cycle_hits']>=3
+                guard=c.get('scroll_guard_v8126',{})
+                # Live text observations may use the five-stall probe before
+                # stopping. Legacy observations retain their old cycle guard.
+                c['awaken_forward_cycle']=(not has_text or
+                    (c['awaken_cycle_hits']>=3 and
+                     (guard.get('probe_failed') or c.get('scroll_count',0)>=160)))
             else:
                 c.update(awaken_cycle_hits=0,awaken_forward_cycle=False)
         return

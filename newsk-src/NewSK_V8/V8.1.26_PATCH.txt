@@ -1,0 +1,3 @@
+NewSK V8.1.26
+- Modes 9/10/11: track repeated or recurrent nearly identical scroll pages in the same list and direction. If a normal end receipt has not already ended the scan, after five stalls issue one shorter same-direction probe; protectively wait if it still stalls. Preserve group-first traversal and existing commit guards.
+- AI: explicit HTTP 503 from configured model can trigger one alternate model request within the same provider and existing hourly budget. A validated successful fallback is used for 5 minutes, then configured model is preferred. Do not switch on 429, credentials errors, or fallback failure. Existing backoff and local recovery remain. Alternate models may have different costs and access. No real API/emulator validation.

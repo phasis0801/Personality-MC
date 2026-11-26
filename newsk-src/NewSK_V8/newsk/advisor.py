@@ -12,6 +12,10 @@ import urllib.request
 import cv2
 
 PROVIDERS = {'gemini': 'gemini-4-hydrogen', 'openai': 'gpt-4.1-mini'}
+# Vision + structured text outputs, using the same endpoint and credentials.
+FALLBACK_MODELS = {'gemini': ('gemini-3.5-flash-lite', 'gemini-3.8-flash'),
+                   'openai': ('gpt-4.1-nano', 'gpt-4.1-mini')}
+FALLBACK_SECONDS = 300
 
 SCHEMA = {
     'type': 'object', 'additionalProperties': False,
@@ -110,6 +114,8 @@ class Advisor:
         self.result = None
         self.lock = threading.Lock()
         self.last_block_reason = ''
+        self.fallback_model = None
+        self.fallback_until = 0
 
     def _blocked(self, reason):
         if self.last_block_reason != reason:
@@ -117,21 +123,22 @@ class Advisor:
             self.log('AI 진단 대기: ' + reason)
         return False
 
-    def payload(self, obs, mode, phase, pending):
+    def payload(self, obs, mode, phase, pending, model=None):
         ok, buf = cv2.imencode('.jpg', obs.image, [cv2.IMWRITE_JPEG_QUALITY, 90])
         if not ok:
             raise ValueError('AI용 화면 압축 실패')
         data = base64.b64encode(buf).decode('ascii')
         context = json.dumps({'mode': mode, 'phase': phase,
                               'pending_transaction': pending, 'local_state': obs.state}, ensure_ascii=False)
+        model = model or self.model
         if self.provider == 'gemini':
-            return {'model': self.model, 'store': False, 'system_instruction': INSTRUCTIONS,
+            return {'model': model, 'store': False, 'system_instruction': INSTRUCTIONS,
                     'input': [{'type': 'text', 'text': context},
                               {'type': 'image', 'mime_type': 'image/jpeg', 'data': data}],
                     'generation_config': {'max_output_tokens': 2048, 'thinking_level': 'low'},
                     'response_format': {'type': 'text', 'mime_type': 'application/json', 'schema': SCHEMA}}
         image = 'data:image/jpeg;base64,' + data
-        return {'model': self.model, 'store': False, 'instructions': INSTRUCTIONS,
+        return {'model': model, 'store': False, 'instructions': INSTRUCTIONS,
                 'input': [{'role': 'user', 'content': [
                     {'type': 'input_text', 'text': context},
                     {'type': 'input_image', 'image_url': image, 'detail': 'high'}]}],
@@ -189,13 +196,43 @@ class Advisor:
             self.last_call = now
             self.last_fingerprint = obs.fingerprint
             self.calls.append(now)
+            active = self.fallback_model if now < self.fallback_until else self.model
         self.last_block_reason = ''
-        self.log(f'AI API 요청 시작 · {self.provider}/{self.model} · {mode}/{obs.state} · 자동 복구 {"ON" if self.recovery else "OFF"}')
+        self.log(f'AI API 요청 시작 · {self.provider}/{active} · {mode}/{obs.state} · 자동 복구 {"ON" if self.recovery else "OFF"}')
         image = obs.image.copy()
 
         def worker():
             try:
-                result = parse_advice(self.sender(self.payload(obs, mode, phase, pending)), self.provider)
+                payload = self.payload(obs, mode, phase, pending, model=active)
+                try:
+                    response = self.sender(payload)
+                except urllib.error.HTTPError as first:
+                    # One fallback per diagnosis, only for explicit 503 from
+                    # the preferred model. No provider/key switch or 429 bypass.
+                    if first.code != 503 or active != self.model:
+                        raise
+                    alternative = next((m for m in FALLBACK_MODELS[self.provider] if m != active), None)
+                    with self.lock:
+                        now = self.clock()
+                        while self.calls and now - self.calls[0] >= 3600:
+                            self.calls.popleft()
+                        allowed = bool(alternative and len(self.calls) < self.max_per_hour)
+                        if allowed:
+                            self.calls.append(now)
+                            self.last_call = now
+                    if not allowed:
+                        self.log('AI HTTP 503 · 대체 모델 호출 한도 부족 · 로컬 복구 계속')
+                        raise
+                    self.log(f'AI HTTP 503 · 대체 모델 전환: {active} → {alternative} · 1회 재요청')
+                    response = self.sender(dict(payload, model=alternative))
+                    # Only a validated successful response activates fallback.
+                    result = parse_advice(response, self.provider)
+                    with self.lock:
+                        self.fallback_model = alternative
+                        self.fallback_until = self.clock() + FALLBACK_SECONDS
+                    self.log(f'AI 대체 모델 응답 정상 · {alternative} · 5분간 사용')
+                else:
+                    result = parse_advice(response, self.provider)
                 with self.lock:
                     self.result = result, image
                     self.retry_count = 0

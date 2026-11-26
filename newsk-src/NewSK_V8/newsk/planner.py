@@ -41,11 +41,11 @@ class Planner:
         if not obs.local:
             return Wait('AI 의견 확인 중: 실제 동작은 로컬 화면 검증 후 진행')
         if self.mode == 'gem_register':
-            return workflows.gem_registration(self, obs)
+            return workflows.prepare_scroll(self, workflows.gem_registration(self, obs))
         if self.mode == 'gem_awaken':
-            return workflows.gem_awakening(self, obs)
+            return workflows.prepare_scroll(self, workflows.gem_awakening(self, obs))
         if self.mode == 'breakthrough':
-            return workflows.breakthrough(self, obs)
+            return workflows.prepare_scroll(self, workflows.breakthrough(self, obs))
         if s == 'network_error':
             return A('서버 연결 재시도', 760, 562, obs, C('summon_result','purchase_repeat','shop','home'), timeout=5)
         if self.mode == 'register':
