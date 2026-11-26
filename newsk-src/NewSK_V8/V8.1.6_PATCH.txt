@@ -1,0 +1,7 @@
+NewSK V8.1.6 — mode 9 bottom detection
+- Diagnose V8.1.5 report: 107 scrolls, 105 page changes, no terminal hits. 79 logged receipts include 68 with identical empty-card geometry.
+- Compare area-averaged list imagery and empty-card positions with tolerances, not just exact hash. Require two consecutive stationary scroll receipts before moving to the next tab.
+- Stop for manual review if more than 40 scrolls fail to converge, rather than declaring an unverified tab complete.
+- Migrate prior mode-9 scroll state without resetting registered count, selected tab, or pending final commit; discard only stale reversible scroll intent.
+- Preserve V8.1.5 swipe coordinates, 300 ms gesture and input pacing; other modes unchanged.
+- Actual diagnostic screenshot pairs and simulated one-pixel bottom bounce used in regression tests. No live Windows/MEmu run.

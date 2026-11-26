@@ -1,0 +1,463 @@
+{
+  "positions": {
+    "home": [
+      451,
+      706
+    ],
+    "shop": [
+      71,
+      48
+    ],
+    "hero_offer": [
+      784,
+      416
+    ],
+    "purchase": [
+      399,
+      579
+    ],
+    "purchase_button": [
+      665,
+      666
+    ],
+    "overflow": [
+      487,
+      297
+    ],
+    "result": [
+      1006,
+      665
+    ],
+    "repeat": [
+      15,
+      670
+    ],
+    "hero": [
+      69,
+      48
+    ],
+    "multi": [
+      563,
+      79
+    ],
+    "strength": [
+      67,
+      49
+    ],
+    "fusion": [
+      67,
+      49
+    ],
+    "strength_empty": [
+      198,
+      166
+    ],
+    "strength_disabled": [
+      872,
+      649
+    ],
+    "four_star": [
+      525,
+      161
+    ],
+    "strength_ready": [
+      1026,
+      654
+    ],
+    "strength_confirm": [
+      499,
+      553
+    ],
+    "strength_result": [
+      526,
+      86
+    ],
+    "fusion_empty": [
+      687,
+      107
+    ],
+    "fusion_confirm": [
+      499,
+      545
+    ],
+    "open_all": [
+      1000,
+      661
+    ],
+    "fusion_result": [
+      662,
+      661
+    ],
+    "soul_repeat": [
+      75,
+      684
+    ],
+    "soul_purchase": [
+      512,
+      110
+    ],
+    "soul_buy": [
+      746,
+      636
+    ],
+    "ex_full": [
+      535,
+      394
+    ],
+    "ex_offer": [
+      791,
+      639
+    ],
+    "equip_button": [
+      670,
+      677
+    ],
+    "equip_title": [
+      69,
+      51
+    ],
+    "equip_ex_tab": [
+      761,
+      117
+    ],
+    "equip_sell": [
+      923,
+      174
+    ],
+    "ex_sale_tab": [
+      1084,
+      119
+    ],
+    "ex_register": [
+      474,
+      456
+    ],
+    "ex_sale_active": [
+      245,
+      654
+    ],
+    "sale_confirm": [
+      466,
+      498
+    ],
+    "sale_done": [
+      512,
+      466
+    ],
+    "ex_empty": [
+      30,
+      95
+    ],
+    "sale_title": [
+      71,
+      51
+    ],
+    "home_icon": [
+      1161,
+      49
+    ],
+    "ex_repeat_text": [
+      169,
+      690
+    ],
+    "ac_tab": [
+      802,
+      115
+    ],
+    "ac_offer": [
+      765,
+      593
+    ],
+    "ac_sale_tab": [
+      776,
+      114
+    ],
+    "ac_filter_on": [
+      906,
+      175
+    ],
+    "ac_six": [
+      474,
+      451
+    ],
+    "ac_active": [
+      235,
+      652
+    ],
+    "hero_repeat_purchase": [
+      505,
+      110
+    ],
+    "hero_repeat_price": [
+      739,
+      474
+    ],
+    "hero_repeat_buy": [
+      681,
+      634
+    ],
+    "hero_skip": [
+      1194,
+      65
+    ],
+    "summon_alert": [
+      603,
+      181
+    ],
+    "summon_warning": [
+      603,
+      181
+    ],
+    "strength_shortage": [
+      438,
+      377
+    ],
+    "strength_shortage_header": [
+      602,
+      178
+    ],
+    "fusion_no_heroes": [
+      463,
+      374
+    ],
+    "fusion_no_heroes_header": [
+      601,
+      180
+    ],
+    "gear_shop_tab": [
+      918,
+      115
+    ],
+    "gear_offer": [
+      777,
+      420
+    ],
+    "gem_offer": [
+      775,
+      645
+    ],
+    "ac_filter_off": [
+      901,
+      174
+    ],
+    "sale_five": [
+      334,
+      451
+    ],
+    "sale_six": [
+      471,
+      451
+    ],
+    "sale_confirm_button": [
+      656,
+      647
+    ],
+    "sale_zero": [
+      271,
+      583
+    ],
+    "general_sale_tab": [
+      623,
+      115
+    ],
+    "sale_done_alt": [
+      512,
+      466
+    ],
+    "result_confirm": [
+      1110,
+      686
+    ],
+    "ex_purchase_title": [
+      490,
+      105
+    ],
+    "ex_purchase_price": [
+      735,
+      468
+    ],
+    "ex_purchase_button": [
+      700,
+      637
+    ],
+    "ex_result_price": [
+      15,
+      670
+    ],
+    "ac_purchase_title": [
+      490,
+      105
+    ],
+    "ac_purchase_price": [
+      735,
+      468
+    ],
+    "ac_purchase_button": [
+      700,
+      637
+    ],
+    "ac_result_price": [
+      15,
+      670
+    ],
+    "gear_purchase_title": [
+      490,
+      105
+    ],
+    "gear_purchase_price": [
+      735,
+      468
+    ],
+    "gear_purchase_button": [
+      700,
+      637
+    ],
+    "gear_result_price": [
+      15,
+      670
+    ],
+    "gem_purchase_title": [
+      490,
+      105
+    ],
+    "gem_purchase_price": [
+      735,
+      468
+    ],
+    "gem_purchase_button": [
+      700,
+      637
+    ],
+    "gem_result_price": [
+      15,
+      670
+    ],
+    "sale_shortage_header": [
+      563,
+      181
+    ],
+    "sale_shortage_body": [
+      564,
+      378
+    ],
+    "sale_shortage_ok": [
+      545,
+      571
+    ],
+    "account_title": [
+      65,
+      49
+    ],
+    "account_button": [
+      834,
+      676
+    ],
+    "registration_title": [
+      65,
+      49
+    ],
+    "registration_button": [
+      220,
+      652
+    ],
+    "reg_empty_header": [
+      985,
+      236
+    ],
+    "reg_action": [
+      920,
+      668
+    ],
+    "reg_modal_title": [
+      485,
+      80
+    ],
+    "reg_modal_button": [
+      681,
+      663
+    ],
+    "reg_candidate_header": [
+      654,
+      137
+    ],
+    "reg_equipment_tab": [
+      275,
+      127
+    ],
+    "reg_remove_action": [
+      970,
+      670
+    ],
+    "reg_replace_action": [
+      945,
+      670
+    ],
+    "sweep_start": [
+      1023,
+      658
+    ],
+    "sweep_modal": [
+      601,
+      110
+    ],
+    "sweep_confirm": [
+      766,
+      638
+    ],
+    "sweep_reward": [
+      560,
+      85
+    ],
+    "sweep_exit": [
+      1173,
+      587
+    ],
+    "sweep_blocked_rania": [
+      595,
+      129
+    ],
+    "five_star_filter": [
+      548,
+      172
+    ]
+  },
+  "register_rows": [
+    195,
+    244,
+    293,
+    342,
+    391,
+    440,
+    489,
+    538,
+    587,
+    636,
+    685
+  ],
+  "register_cols": [
+    283,
+    383,
+    483,
+    583,
+    683,
+    783,
+    883,
+    983,
+    1080,
+    1180
+  ],
+  "register_right": [
+    [
+      911,
+      270
+    ],
+    [
+      911,
+      410
+    ],
+    [
+      911,
+      550
+    ]
+  ]
+}

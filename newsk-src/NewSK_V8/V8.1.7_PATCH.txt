@@ -1,0 +1,5 @@
+NewSK V8.1.7 — mode 9 selected-card detection
+- V8.1.6 diagnostic: 222 inputs, six confirmed registrations; account row 4/column 2, target [1060,262]. Six screenshots show selected cyan card with top edge clipped. Old detector returned selected_flat=[]; fixed detector uses both side edges and horizontal edge and snaps to detected empty-card center.
+- For reversible selection only, retry based on the same visible red empty card and tab rather than whole-screen equality. Two attempts maximum for new actions, then record unverified target and continue. If the target moves, replan instead of replaying stale coordinates.
+- On update, discard only old pending reversible gem-cell selection; retain target, tab, registered count, pending final commit, and scroll direction/pacing.
+- New regression: six actual frames, single-edge rejection, checkpoint migration, bounded retry, stale-coordinate rejection. No live Windows/MEmu execution.

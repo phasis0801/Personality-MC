@@ -1,0 +1,6 @@
+NewSK V8.1.5 — mode 9 scroll direction correction
+- Scroll toward lower list entries: Android input swipe 820 582 820 348 300 (finger moves bottom to top), opposite of V8.1.4.
+- Reject reverse gestures in mode 9 before creating a checkpoint or touching the screen; log actual swipe endpoints.
+- Discard incompatible saved navigation gestures and reset scroll-end counters. Pending commits remain intact.
+- Retain the V8.1.4 timings (0.25 s local, 0.7 s server, 300 ms drag) and all other modes.
+- Mock ADB command tests verify actual argument order at 1280x720 and 1920x1080. Live MEmu execution not performed.

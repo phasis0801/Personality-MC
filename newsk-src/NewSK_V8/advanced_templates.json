@@ -1,0 +1,448 @@
+{
+  "network_title": {
+    "box": [
+      526,
+      148,
+      229,
+      40
+    ],
+    "search": null
+  },
+  "network_question": {
+    "box": [
+      359,
+      345,
+      566,
+      35
+    ],
+    "search": null
+  },
+  "network_yes": {
+    "box": [
+      684,
+      546,
+      136,
+      37
+    ],
+    "search": null
+  },
+  "group_on": {
+    "box": [
+      731,
+      87,
+      44,
+      41
+    ],
+    "search": null
+  },
+  "group_off": {
+    "box": [
+      731,
+      87,
+      44,
+      41
+    ],
+    "search": null
+  },
+  "gem_tab": {
+    "box": [
+      432,
+      83,
+      155,
+      51
+    ],
+    "search": null
+  },
+  "empty_cell": {
+    "box": [
+      324,
+      204,
+      206,
+      25
+    ],
+    "search": [
+      232,
+      196,
+      1230,
+      610
+    ]
+  },
+  "reg_button": {
+    "box": [
+      943,
+      634,
+      91,
+      33
+    ],
+    "search": null
+  },
+  "equipment_gem_tab": {
+    "box": [
+      605,
+      77,
+      128,
+      42
+    ],
+    "search": null
+  },
+  "filter_all": {
+    "box": [
+      1088,
+      141,
+      59,
+      28
+    ],
+    "search": [
+      1020,
+      120,
+      1214,
+      600
+    ]
+  },
+  "filter_awakened": {
+    "box": [
+      1090,
+      141,
+      60,
+      29
+    ],
+    "search": [
+      1010,
+      120,
+      1220,
+      600
+    ]
+  },
+  "gem_awaken_button": {
+    "box": [
+      282,
+      641,
+      115,
+      31
+    ],
+    "search": null
+  },
+  "gem_awakening_title": {
+    "box": [
+      70,
+      20,
+      226,
+      40
+    ],
+    "search": null
+  },
+  "locked_warning": {
+    "box": [
+      381,
+      329,
+      523,
+      59
+    ],
+    "search": null
+  },
+  "touch_dismiss": {
+    "box": [
+      542,
+      518,
+      202,
+      27
+    ],
+    "search": null
+  },
+  "gem_result": {
+    "box": [
+      583,
+      157,
+      57,
+      29
+    ],
+    "search": null
+  },
+  "result_exit": {
+    "box": [
+      1184,
+      661,
+      50,
+      28
+    ],
+    "search": null
+  },
+  "transcend_title": {
+    "box": [
+      70,
+      17,
+      151,
+      43
+    ],
+    "search": null
+  },
+  "material_done": {
+    "box": [
+      845,
+      627,
+      165,
+      44
+    ],
+    "search": null
+  },
+  "account_transcend": {
+    "box": [
+      1102,
+      634,
+      106,
+      36
+    ],
+    "search": null
+  },
+  "account_myth": {
+    "box": [
+      1103,
+      634,
+      114,
+      36
+    ],
+    "search": null
+  },
+  "evolution_title": {
+    "box": [
+      520,
+      48,
+      248,
+      46
+    ],
+    "search": null
+  },
+  "evolution_button": {
+    "box": [
+      550,
+      545,
+      184,
+      33
+    ],
+    "search": [
+      300,
+      526,
+      990,
+      594
+    ]
+  },
+  "conversion_button": {
+    "box": [
+      718,
+      544,
+      182,
+      34
+    ],
+    "search": [
+      300,
+      526,
+      990,
+      594
+    ]
+  },
+  "evolution_prep": {
+    "box": [
+      71,
+      19,
+      238,
+      41
+    ],
+    "search": null
+  },
+  "account_enhance": {
+    "box": [
+      1095,
+      634,
+      103,
+      37
+    ],
+    "search": null
+  },
+  "enhance_title": {
+    "box": [
+      71,
+      18,
+      151,
+      42
+    ],
+    "search": null
+  },
+  "gold_off": {
+    "box": [
+      333,
+      23,
+      38,
+      38
+    ],
+    "search": null
+  },
+  "gold_label": {
+    "box": [
+      377,
+      29,
+      106,
+      25
+    ],
+    "search": null
+  },
+  "gold_confirm": {
+    "box": [
+      529,
+      45,
+      229,
+      38
+    ],
+    "search": null
+  },
+  "gold_confirm_button": {
+    "box": [
+      680,
+      639,
+      152,
+      31
+    ],
+    "search": null
+  },
+  "stat_health": {
+    "box": [
+      315,
+      242,
+      124,
+      27
+    ],
+    "search": [
+      230,
+      210,
+      1002,
+      606
+    ]
+  },
+  "stat_defense": {
+    "box": [
+      315,
+      242,
+      67,
+      27
+    ],
+    "search": [
+      230,
+      210,
+      1002,
+      606
+    ]
+  },
+  "stat_attack": {
+    "box": [
+      160,
+      156,
+      127,
+      24
+    ],
+    "search": [
+      230,
+      210,
+      1002,
+      606
+    ]
+  },
+  "hero_inventory_full_body": {
+    "box": [
+      302,
+      334,
+      679,
+      56
+    ],
+    "search": null
+  },
+  "inventory_notice_touch": {
+    "box": [
+      542,
+      516,
+      201,
+      32
+    ],
+    "search": null
+  },
+  "hero_inventory_word": {
+    "box": [
+      305,
+      335,
+      40,
+      24
+    ],
+    "search": null
+  },
+  "equipment_inventory_word": {
+    "box": [
+      305,
+      335,
+      40,
+      24
+    ],
+    "search": null
+  },
+  "memu_search": {
+    "box": [
+      391,
+      62,
+      150,
+      25
+    ],
+    "search": null
+  },
+  "newsk_launcher_icon": {
+    "box": [
+      1047,
+      140,
+      65,
+      65
+    ],
+    "search": [
+      50,
+      105,
+      1220,
+      500
+    ]
+  },
+  "strength_grade_three": {
+    "box": [
+      549,
+      141,
+      35,
+      23
+    ],
+    "search": null
+  },
+  "strength_grade_six": {
+    "box": [
+      549,
+      264,
+      35,
+      23
+    ],
+    "search": [
+      542,
+      136,
+      596,
+      172
+    ]
+  },
+  "strength_high_grade_body": {
+    "box": [
+      440,
+      326,
+      400,
+      65
+    ],
+    "search": null
+  },
+  "network_connecting_text": {
+    "box": [
+      545,
+      480,
+      215,
+      39
+    ],
+    "search": null
+  }
+}

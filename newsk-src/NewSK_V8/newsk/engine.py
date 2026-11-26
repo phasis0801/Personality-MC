@@ -1,0 +1,485 @@
+"""Persistent observation/action supervisor shared by all eight modes."""
+import json
+import time
+
+from .types import Action, Wait, A, C
+from .transport import TransportUnavailable
+from .vision import UNKNOWN_STATES, frame_distance
+
+
+class Engine:
+    def __init__(self, planner, transport, detector, checkpoint, journal, stop,
+                 status=lambda *_: None, advisor=None, clock=time.monotonic, wall=time.time):
+        self.planner, self.transport, self.detector = planner, transport, detector
+        self.checkpoint, self.journal, self.stop = checkpoint, journal, stop
+        self.status, self.advisor, self.clock, self.wall = status, advisor, clock, wall
+        self.pending = None
+        self.last_obs = None
+        self.last_state = ''
+        self.last_progress = clock()
+        self.wait_since = clock()
+        self.last_status = ''
+        self.retry_after = 0
+        self.failures = 0
+        self.recoveries = 0
+        self.saved = ''
+        self.finished = False
+        self.stable = 0
+        self.last_fingerprint = ''
+        self._matches = 0
+        self._source_frames = 0
+        self._gem_return_signature = None
+        self._gem_return_frames = 0
+        self._ready_obs = None
+        self._network_attempts = 0
+        self._network_started = None
+        self._pause_reason = ''
+
+    def _action_delay(self, action):
+        if action.kind == 'commit' or action.data.get('server_response'):
+            return .7
+        return .25 if self.planner.mode == 'gem_register' else .5
+
+    def restore(self):
+        saved = self.checkpoint.load()
+        if not saved:
+            return
+        self.planner.ctx = saved['context']
+        pending = saved.get('pending')
+        if self.planner.mode == 'gem_register':
+            c = self.planner.ctx
+            if not c.get('gem_end_v816'):
+                c.update(gem_end_v816=True,bottom_hits=0,scroll_count=0)
+                c.pop('scan_error',None)
+                if pending and pending['action'].get('event') in ('account_scroll','account_reset_scroll') and pending['action'].get('kind')!='commit':
+                    pending=None
+                    self.journal.event('resume','이전 목록 끝 판정 초기화 · 현재 탭 재검사')
+                if pending is None:
+                    self._save(force=True)
+            if not c.get('gem_list_down_v815'):
+                c.update(gem_list_down_v815=True, reset_scroll=False, bottom_hits=0, scroll_count=0)
+            if pending and pending['action'].get('name') == '빈 보석 칸 선택' and pending['action'].get('kind') != 'commit' and not c.get('gem_select_v817'):
+                pending = None
+                self.journal.event('resume','이전 보석 선택 명령 폐기 · 선택 테두리 재검사')
+            c['gem_select_v817'] = True
+            if pending:
+                old = Action.read(pending['action'])
+                if old.kind != 'commit' and old.event in ('account_reset_scroll','account_scroll'):
+                    # Old direction/rewind navigation is reversible. Do not replay it.
+                    if old.event == 'account_reset_scroll' or old.data.get('end',[0,720])[1] >= old.xy[1]:
+                        pending = None
+                        c.update(reset_scroll=False,bottom_hits=0,scroll_count=0)
+                        self.journal.event('resume','이전 보석 스크롤 명령 폐기 · 현재 화면부터 검사')
+                        self._save(force=True)
+        if pending:
+            restored=Action.read(pending['action'])
+            restored.delay=self._action_delay(restored)
+            if restored.name == '강화 등급 선택창 열기' and restored.kind != 'commit':
+                restored.xy = (567,150)
+                pending['attempt'] = 1
+            if restored.event == 'repeat_opened':
+                restored.source = C('summon_result')
+            pending['action']=restored.dump()
+            self.pending = pending
+            age = max(0, min(3600, self.wall() - pending.get('sent_wall', self.wall())))
+            self.pending['_sent'] = self.clock() - age
+            self.journal.event('resume', '이전 진행 단계 복원: ' + pending['action']['name'])
+        else:
+            self.journal.event('resume', '이전 진행 위치 복원')
+            self._save(force=True)
+
+    def _save(self, pending=None, force=False):
+        value = {'context': self.planner.ctx, 'pending': self.pending if pending is None else pending}
+        encoded = json.dumps(value, sort_keys=True, ensure_ascii=False)
+        if force or encoded != self.saved:
+            self.checkpoint.save(value['context'], value['pending'])
+            self.saved = encoded
+
+    def tell(self, text):
+        self.status(text)
+        if text != self.last_status:
+            self.journal.event('status', text)
+            self.last_status = text
+
+    def _send(self, action, obs, attempt=1):
+        if self.stop.is_set():
+            raise InterruptedError('사용자 정지')
+        action.delay = self._action_delay(action)
+        if action.kind == 'commit' and not obs.local:
+            raise RuntimeError('AI 단독 판단으로 최종 명령을 보낼 수 없습니다.')
+        if self.planner.mode == 'gem_register' and action.data.get('gesture') == 'swipe':
+            if action.data['end'][1] >= action.xy[1]:
+                raise RuntimeError('보석 목록 역방향 스크롤 차단')
+        pending = {'action': action.dump(), 'attempt': attempt,
+                   'sent_wall': self.wall(), '_sent': self.clock(),
+                   'source_fingerprint': obs.fingerprint}
+        # A durable intent MUST exist before the first touch. If writing fails,
+        # the touch is not sent. No process restart can silently repeat a commit.
+        self.checkpoint.save(self.planner.ctx, pending)
+        self.pending = pending
+        self._matches = self._source_frames = 0
+        self._gem_return_signature = None
+        self._gem_return_frames = 0
+        self.planner.ctx['inputs'] = self.planner.ctx.get('inputs', 0) + 1
+        self.journal.event('tap', action.name, xy=list(action.xy), kind_of_action=action.kind,
+                           attempt=attempt, state=obs.state)
+        self.tell(action.name + (f' · 재시도 {attempt}' if attempt > 1 else ''))
+        gesture=action.data.get('gesture')
+        if gesture=='burst':
+            self.transport.burst(action.xy,action.data['second'])
+        elif gesture=='swipe':
+            self.journal.event('swipe', action.name, start=list(action.xy), end=action.data['end'], duration=action.data.get('duration',600))
+            self.transport.swipe(*action.xy,*action.data['end'],action.data.get('duration',600))
+        else:
+            self.transport.tap(*action.xy)
+        # Measure the configured sleep AFTER the ADB input finishes.
+        self.pending['_sent']=self.clock()
+        self.pending['sent_wall']=self.wall()
+        self._save(force=True)
+
+    def _finish(self, action, obs):
+        self.journal.event('verified', action.name, destination=obs.state, facts=obs.facts)
+        self.planner.completed(action, obs)
+        self.pending = None
+        self._matches = self._source_frames = 0
+        self.last_progress = self.wait_since = self.clock()
+        self.failures = 0
+        self._save(force=True)
+        self._ready_obs = (obs,self.clock())
+
+    def _observe(self):
+        if self._ready_obs is not None:
+            obs,at=self._ready_obs; self._ready_obs=None
+            if self.clock()-at < .20:return obs
+        img = self.transport.capture()
+        obs = self.detector.observe(img, self.planner.mode)
+        self.journal.remember(obs)
+        if obs.state != self.last_state:
+            self.journal.event('state', '', state=obs.state, facts=obs.facts)
+            self.last_state = obs.state
+            self.wait_since = self.clock()
+        signature = json.dumps([obs.state, obs.facts], sort_keys=True, ensure_ascii=False)
+        if signature == self.last_fingerprint:
+            self.stable += 1
+        else:
+            self.stable = 1
+            self.last_fingerprint = signature
+        self.last_obs = obs
+        return obs
+
+    def _recover(self, reason, obs, protected=False):
+        self.tell(('결과 확인 대기: ' if protected else '자동 복구 대기: ') + reason)
+        if self.clock() - self.last_progress >= 15:
+            try:
+                self.journal.snapshot(reason, obs, self.planner.ctx, self.pending)
+            except OSError:
+                pass
+        if self.advisor and self.clock() - self.wait_since >= 10:
+            self._ai(obs)
+        return .5 if protected else .25
+
+    def _reconcile_gem_return(self, action, obs):
+        # A returned collection view is NOT proof of success when scrolling or
+        # switching tabs changed the selected slot. Record uncertainty instead
+        # of counting a success or resending the final action.
+        f = obs.facts
+        if (not obs.local or obs.state != 'account' or not f.get('gem_tab')
+                or f.get('grouped') is not False or f.get('row', -1) < 0
+                or f.get('column', -1) < 0):
+            self._gem_return_signature = None
+            self._gem_return_frames = 0
+            return False
+        signature = (f['row'], f['column'], tuple(f.get('selected_flat', [])),
+                     f.get('occupied_action'), f.get('register_action'), f.get('list_token'))
+        self._gem_return_frames = self._gem_return_frames + 1 if signature == self._gem_return_signature else 1
+        self._gem_return_signature = signature
+        if self._gem_return_frames < 2:
+            return False
+        c = self.planner.ctx
+        target = c.get('gem_cell') or {}
+        if not target.get('id'):
+            return False  # No identifiable original target: preserve intent.
+        skipped = c.setdefault('gem_unverified', {})
+        key = f"{c['row']}:{c['column']}"
+        if target['id'] not in skipped.setdefault(key, []):
+            skipped[key].append(target['id'])
+        c.update(gem_cell=None, armed='', page=0, page_seen=[], bottom_hits=0,
+                 scroll_count=0, reset_scroll=False)
+        self.journal.event('recovery', '보석 등록 결과 불명: 성공 집계 없이 해당 칸 보류, 원래 탭 재검사',
+                           target=target, tab=key)
+        self.pending = None
+        self._matches = self._source_frames = 0
+        self._gem_return_signature = None
+        self._gem_return_frames = 0
+        self.last_progress = self.wait_since = self.clock()
+        self.recoveries += 1
+        self._save(force=True)
+        return True
+
+    def _pause(self, reason, obs):
+        self._pause_reason = reason
+        self._save(force=True)
+        self.journal.event('paused', reason, state=obs.state)
+        self.tell(reason)
+        self.stop.set()
+        return .5
+
+    def _network(self, obs):
+        # Interrupt the observer without discarding an uncertain transaction intent.
+        c=self.planner.ctx; now=self.wall()
+        if self._network_started is None:self._network_started=self.clock()
+        if self._network_attempts >= 3:
+            return self._pause('서버 재연결 3회 실패 · 연결 확인 후 F6 (기존 결과 기록 보존)', obs)
+        last=c.get('network_retry_at',-1e9)
+        gap=(3,10,20)[self._network_attempts]
+        if 0 <= now-last < gap:return .25
+        self._network_attempts+=1
+        c['network_retry_at']=now
+        self._save(force=True)
+        self.journal.event('recovery','서버 연결 실패 → 예 (기존 작업 보존)')
+        self.tell('서버 재연결 후 현재 단계 재개')
+        self.transport.tap(760,562)
+        self.recoveries+=1
+        return .7
+
+    def _ai(self, obs):
+        advice = self.advisor.poll()
+        if advice:
+            decision, source_image = advice
+            self.journal.event('ai', 'AI 판단: ' + decision.reason, action=getattr(decision,'action','wait'))
+            fresh=self.stable>=2 and frame_distance(source_image,obs.image)<2.0
+            pending_commit=bool(self.pending and self.pending['action'].get('kind','commit')=='commit')
+            choice=(self.advisor.recovery_choice(decision,pending_commit)
+                    if hasattr(self.advisor,'recovery_choice') else 'wait')
+            if fresh and choice=='resume_workflow' and not pending_commit and obs.state not in UNKNOWN_STATES:
+                self.pending=None
+                if self.planner.mode in ('hero','exclusive','accessory','gear','gem'):
+                    self.planner.ctx.update(phase='auto',armed='')
+                self._save(force=True)
+                self.journal.event('ai_recovery','현재 화면에서 다음 단계 재판단')
+                self.recoveries+=1
+            elif fresh and choice in ('back','home','close_popup','retry_connection'):
+                if pending_commit:
+                    # The original durable commit remains intact during network recovery.
+                    if choice=='retry_connection':
+                        self._save(force=True)
+                        self.transport.tap(decision.x,decision.y)
+                        self.retry_after=self.clock()+.7
+                        self.recoveries+=1
+                else:
+                    known=('home','hero','equipment','account','shop','summon_result','purchase_first',
+                           'purchase_repeat','strength','fusion','multi','sale','gem_awakening',
+                           'transcend','equipment_enhance','gem_awaken_result')
+                    action=A('AI 복구: '+choice,decision.x,decision.y,obs,C(*known),
+                             max_attempts=1,timeout=5,delay=.15,event='ai_recovered',data={'server_response':choice=='retry_connection'})
+                    self.pending=None
+                    self._send(action,obs)
+                    self.recoveries+=1
+            elif (fresh and self.pending is None and obs.state in UNKNOWN_STATES
+                  and self.advisor.allow_retry(decision)):
+                action=A('AI 연결 오류 재시도',decision.x,decision.y,obs,
+                         C('home','shop','summon_result','purchase_repeat'),max_attempts=1,timeout=5,data={'server_response':True})
+                self._send(action,obs)
+                self.recoveries+=1
+        # Known but stalled phases also need AI; restricting this to unknown made it useless.
+        self.advisor.request(obs,self.planner.mode,self.planner.ctx.get('phase',''),
+                             bool(self.pending and self.pending['action'].get('kind','commit')=='commit'))
+
+    def _launcher(self, obs):
+        # Relaunch is independent of the pending game transaction. Never replace
+        # or mark that transaction successful merely because the game exited.
+        c = self.planner.ctx
+        attempts = c.get('launcher_attempts', 0)
+        if not obs.local or self.stable < 2:
+            self.tell('게임 종료 감지 · 미뮤 홈 화면 재확인')
+            return .5
+        if attempts >= 2:
+            self.tell('게임 재실행 2회 후에도 미뮤 홈입니다. 게임을 직접 실행해 주세요.')
+            return 1
+        if self.wall() - c.get('launcher_last_wall', 0) < 30:
+            self.tell('게임 재실행 대기 · 기존 작업 기록 보존')
+            return .5
+        xy = obs.facts.get('launch_xy')
+        if not xy or len(xy) != 2:
+            return .5
+        c.update(launcher_attempts=attempts+1,launcher_last_wall=self.wall())
+        self._save(force=True)  # Persist retry bound before touching the launcher.
+        self.journal.event('relaunch','게임 종료 감지 → 확인된 NewSK 아이콘 실행',attempt=attempts+1)
+        self.tell('NewSK 재실행 · 구매/등록 결과 미확인 기록은 유지')
+        self.transport.tap(*xy)
+        self.recoveries += 1
+        return .5
+
+    def step(self):
+        if self.stop.is_set():
+            raise InterruptedError('사용자 정지')
+        now = self.clock()
+        if now < self.retry_after:
+            return min(.25, self.retry_after - now)
+        if self.pending:
+            action = Action.read(self.pending['action'])
+            remaining = action.delay - (now - self.pending['_sent'])
+            if remaining > 0:
+                return min(.20, remaining)
+        obs = self._observe()
+        if obs.state == 'app_launcher':
+            return self._launcher(obs)
+        if obs.local and obs.state not in UNKNOWN_STATES and obs.state != 'network_error' and self.stable >= 2:
+            if self.planner.ctx.pop('launcher_attempts', None) is not None:
+                self.planner.ctx.pop('launcher_last_wall', None)
+                self._save(force=True)
+        if obs.state == 'network_error':
+            return self._network(obs)
+        if obs.state == 'network_connecting' or (self._network_started is not None and obs.state in UNKNOWN_STATES):
+            if self._network_started is None:self._network_started=self.clock()
+            if self.clock()-self._network_started >= 90:
+                return self._pause('서버 접속 90초 초과 · 연결 확인 후 F6 (기존 결과 기록 보존)', obs)
+            self.tell('서버 접속 시도 중 · 클릭 보류')
+            return .5
+        if obs.local and obs.state not in UNKNOWN_STATES and self.stable >= 2:
+            self._network_attempts=0
+            self._network_started=None
+        if obs.state == 'strength_high_grade_warning' and obs.local and self.planner.mode == 'hero':
+            if self.pending and self.pending['action'].get('kind') != 'commit':
+                self.pending=None
+                self.planner.ctx['armed']=''
+            return self._pause('고등급 영웅 재료 경고 · 재료 확인 후 직접 취소 또는 승인하고 F6', obs)
+        if self.pending:
+            action = Action.read(self.pending['action'])
+            if (obs.state=='hero_inventory_full' and self.planner.mode=='hero'
+                    and action.event in ('first_summon','summon_bought','repeat_opened')):
+                self.journal.event('rejected','영웅 공간 부족: 소환 거부 확인, 구매 재전송 없이 정리로 이동')
+                self._finish(action,obs)
+                return .02
+            elapsed = self.clock() - self.pending['_sent']
+            matched = obs.local and any(c.matches(obs) for c in action.expected)
+            if action.data.get('require_transition'):
+                receipt_token=action.data.get('result_token')
+                changed=(obs.facts.get('result_token')!=receipt_token if receipt_token and obs.state=='summon_result'
+                         else obs.state in ('summon_skip','hero_overflow','equipment_full') if receipt_token
+                         else obs.fingerprint != self.pending.get('source_fingerprint'))
+                if changed:self.pending['transition_seen'] = True
+                matched = matched and bool(self.pending.get('transition_seen'))
+            receipt=action.data.get('receipt_changed')
+            if receipt:
+                matched=matched and bool(obs.facts.get(receipt)) and obs.facts.get(receipt)!=action.data.get('before')
+            self._matches = self._matches + 1 if matched else 0
+            if self._matches >= action.confirmations:
+                self._finish(action, obs)
+                return 0 if self.planner.mode == 'soul' else .02
+            # Old saved V8.1.2 repeat actions also ignore volatile result hashes.
+            source = obs.local and (obs.state == 'summon_result' if action.event == 'repeat_opened' else action.source.matches(obs))
+            if (self.planner.mode == 'gem_register' and action.name == '빈 보석 칸 선택'
+                    and obs.local and obs.state == 'account'):
+                f = obs.facts
+                c = self.planner.ctx
+                target = c.get('gem_cell') or {}
+                # Volatile page signatures must not block retry of a reversible
+                # selection. Only retry the same visible red empty card/tab.
+                source = (f.get('row') == c['row'] and f.get('column') == c['column']
+                          and f.get('gem_tab') is True and f.get('grouped') is False
+                          and any(k['id'] == target.get('id') and k['xy'] == list(action.xy)
+                                  and k['red'] for k in f.get('cells', [])))
+                if elapsed >= action.timeout and not source:
+                    self.journal.event('redirect', '보석 선택 대상 변경 · 현재 화면 재검사')
+                    c.update(gem_cell=None, armed='')
+                    self.pending = None
+                    self._save(force=True)
+                    return .02
+            self._source_frames = self._source_frames + 1 if source else 0
+            # A stable account return can be reconciled early, without waiting 30s.
+            # Unknown/modal states still keep the original durable commit pending.
+            if action.event == 'gem_registered':
+                if not matched and elapsed >= 2.0:
+                    if self._reconcile_gem_return(action, obs):
+                        return .02
+                else:
+                    self._gem_return_signature = None
+                    self._gem_return_frames = 0
+            if (self.planner.mode == 'sweep' and action.event == 'sweep_committed'
+                    and obs.local and obs.state == 'sweep_start' and self.stable >= 2
+                    and elapsed >= action.timeout):
+                c=self.planner.ctx
+                c['sweeps_unverified']=c.get('sweeps_unverified',0)+1
+                c['armed']=''
+                self.journal.event('recovery','소탕 결과 미확인 · 시작 화면 복귀 확인, 성공 집계 없이 새 소탕 단계로 이동')
+                self.pending=None
+                self._matches=self._source_frames=0
+                self.last_progress=self.wait_since=self.clock()
+                self.recoveries+=1
+                self._save(force=True)
+                return .02
+            if elapsed < action.timeout:
+                return .08 if self.planner.mode == 'gem_register' else .12
+            if action.kind == 'commit':
+                # Observing, reconnecting and receiving late results continue.
+                # The final command itself is NEVER replayed by a timeout/restart.
+                return self._recover(action.name + '의 처리 결과를 기다립니다. 최종 명령 재전송 안 함.', obs, True)
+            if source and self._source_frames >= 2:
+                if self.pending['attempt'] < action.max_attempts:
+                    self.recoveries += 1
+                    self._send(action, obs, self.pending['attempt'] + 1)
+                    return action.delay if self.planner.mode == 'soul' else max(.02, action.delay)
+                self.journal.event('recovery', '선택/이동 재시도 후 현재 화면에서 단계 재판단', action=action.name)
+                self.planner.timed_out(action, obs)
+                self.pending = None
+                self._save(force=True)
+                self.retry_after = self.clock() + (0 if action.on_timeout else 2)
+                return .20
+            if not source and obs.local and obs.state not in UNKNOWN_STATES and self.stable >= 2:
+                # A verified redirect replaces only reversible navigation intents.
+                self.journal.event('redirect', '화면 이탈 감지 → 현재 단계에서 재개',
+                                   action=action.name, destination=obs.state)
+                self.planner.redirected(action, obs)
+                self.pending = None
+                self.recoveries += 1
+                self._save(force=True)
+                return .05
+            return self._recover(action.name, obs)
+        if self.planner.mode == 'soul' and obs.local and obs.state in ('hero_inventory_full','hero_overflow','equipment_full'):
+            return self._pause('단순 소환 반복: 인벤토리 부족 · 정리 후 F6',obs)
+        result = self.planner.plan(obs)
+        if isinstance(result, Wait):
+            self._save()
+            if result.completed:
+                self.finished = True
+                self.tell(result.reason)
+                return .1
+            if obs.state in UNKNOWN_STATES or result.protected or self.clock()-self.last_progress>=10:
+                return self._recover(result.reason, obs, result.protected)
+            self.tell(result.reason)
+            return .10
+        self._send(result, obs)
+        return result.delay if self.planner.mode == 'soul' else max(.02, result.delay)
+
+    def run(self):
+        while not self.stop.is_set() and not self.finished:
+            try:
+                delay = self.step()
+            except InterruptedError:
+                break
+            except TransportUnavailable as e:
+                self.failures += 1
+                delay = min(10.0, .5 * 2 ** min(self.failures, 5))
+                self.tell('미뮤 재연결 대기: ' + str(e))
+                self.journal.event('transport', str(e), pending=bool(self.pending))
+                try:
+                    self.transport.reconnect()
+                except InterruptedError:
+                    break
+                except (TransportUnavailable, OSError):
+                    pass
+            except Exception as e:
+                # Keep the observer alive; a programming/configuration problem is
+                # visible in diagnostics and never converted into a blind click.
+                delay = 2
+                self.tell('상태 재확인 대기: ' + type(e).__name__ + ': ' + str(e))
+                self.journal.event('error', str(e), error_type=type(e).__name__)
+                try:
+                    self.journal.snapshot(str(e), self.last_obs, self.planner.ctx, self.pending)
+                except Exception:
+                    pass
+            self.stop.wait(min(10, max(0 if self.planner.mode == 'soul' else .01, delay)))
+        held=sum(len(ids) for ids in self.planner.ctx.get('gem_unverified',{}).values())
+        done='보석 아래 방향 순회 종료' if self.planner.mode=='gem_register' else '검사 완료'
+        self.tell(self._pause_reason or ((f'{done} · 결과 미확인 {held}칸 (수동 확인 필요)' if held else done) if self.finished else '정지 · 다음 시작 때 진행 상태 복원'))

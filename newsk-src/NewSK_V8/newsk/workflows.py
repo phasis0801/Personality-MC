@@ -1,0 +1,326 @@
+"""Account collection traversal and upgrade workflows, checkpointed at each action."""
+from .types import A,C,Wait,Action
+from .vision_core import REGISTER_ROWS,REGISTER_COLS,REG_RIGHT
+from .advanced_vision import GEM_COLS
+
+
+def tap(name,x,y,o,*expected,**kw):return A(name,x,y-32,o,*expected,**kw)
+
+
+def scroll(o,region,event='scroll',up=False):
+    x,top,bottom=region
+    start,end=(top,bottom) if up else (bottom,top)
+    return A('목록 처음으로' if up else '목록 조금 내리기',x,start,o,C(o.state),
+             delay=.28,confirmations=2,event=event,max_attempts=1,
+             data={'gesture':'swipe','end':[x,end],'duration':600,
+                   'before':o.facts.get('list_token',''),'up':up})
+
+
+def init(c):
+    for key,val in {'page':0,'page_seen':[],'reset_scroll':True,'bottom_hits':0,'upgrade_stage':'scan',
+                    'touched':[],'touched_keys':[],'gem_counts':{'red':0,'blue':0,'green':0},
+                    'gem_turn':0,'gem_exhausted':[],'gem_skip':[],
+                    'gem_reset':True,'gem_seek':'','gem_target':{},
+                    'scroll_count':0,'material_bottom':False,'material_stalls':0}.items():
+        c.setdefault(key,val)
+
+
+def view(p,o,gem=False,grouped=True):
+    s,f,c=o.state,o.facts,p.ctx
+    if s=='home':return tap('영웅 관리',55,675,o,C('hero'))
+    if s=='hero':return tap('계정 장비',910,693,o,C('account'))
+    if s=='equipment':return tap('계정 장비',1130,131,o,C('account'))
+    if s=='shop':return p.home(o)
+    if s!='account':return Wait('계정 장비로 돌아오는 중')
+    key='gem_tab' if gem else 'equipment_tab'
+    if not f.get(key):return tap('보석 탭' if gem else '장비 탭',510 if gem else 327,143,o,C('account',**{key:True}))
+    if f.get('grouped') is not grouped:
+        if f.get('grouped') is None:return Wait('모아 보기 상태 확인 중',protected=True)
+        return tap('모아 보기 켜기' if grouped else '모아 보기 끄기',750,139,o,C('account',grouped=grouped))
+    if c['row']>=len(REGISTER_ROWS):
+        held=sum(len(ids) for ids in c.get('gem_unverified',{}).values()) if gem else 0
+        done='보석 아래 방향 순회 종료' if gem else '모든 소속과 종류 검사 완료'
+        return Wait(f'{done} · 결과 미확인 {held}칸 (수동 확인 필요)' if held else done,completed=True)
+    if f.get('row')!=c['row']:
+        return tap('다음 소속',140,REGISTER_ROWS[c['row']],o,C('account',row=c['row']),event='reset_page')
+    if f.get('column')!=c['column']:
+        cols=GEM_COLS if gem else REGISTER_COLS
+        return tap('다음 종류',cols[c['column']],196,o,C('account',row=c['row'],column=c['column']),event='reset_page')
+    return None
+
+
+def next_tab(c,gem=False):
+    c.update(column=c['column']+1,grid=[],slot=-1,visited=[],page=0,page_seen=[],bottom_hits=0,
+             scroll_count=0,reset_scroll=True,touched=[],touched_keys=[],upgrade_stage='scan')
+    if c['column']>=len(GEM_COLS if gem else REGISTER_COLS):c.update(column=0,row=c['row']+1)
+
+
+def gem_registration(p,o):
+    action = _gem_registration(p,o)
+    # Only mode 9 gets fast local navigation; final registration remains server paced.
+    if isinstance(action, Action):
+        action.delay = .7 if action.kind == 'commit' or action.data.get('server_response') else .25
+    return action
+
+
+def _gem_registration(p,o):
+    c,f,s=p.ctx,o.facts,o.state;init(c)
+    c['reset_scroll'] = False  # scan the visible page first; never rewind mode 9
+    c['gem_list_down_v815'] = True
+    c['gem_end_v816'] = True
+
+    if s=='registration_candidates':
+        if not c.get('gem_cell'):return tap('목록 복귀',40,72,o,C('account'))
+        if not f.get('candidate_selected'):
+            return tap('등록할 보석 선택',940,255,o,C(s,candidate_selected=True),on_timeout='gem_candidate_empty',max_attempts=2)
+        return tap('보석 등록 확인',330,680,o,C('registration_confirm'),event='arm_registration')
+    if s=='registration_confirm':
+        if not c.get('gem_cell') or c.get('armed')!='registration':
+            return tap('등록 대상 다시 확인',510,680,o,C('registration_candidates'),event='disarm')
+        return tap('빈 칸 보석 등록',770,680,o,
+                   C('account',row=c['row'],column=c['column'],gem_tab=True,grouped=False,
+                     selected_flat=c['gem_cell']['xy'],occupied_action=True),
+                   kind='commit',delay=.08,timeout=30,confirmations=2,event='gem_registered')
+    nav=view(p,o,gem=True,grouped=False)
+    if nav:return nav
+    cell=c.get('gem_cell')
+    if cell:
+        still=next((x for x in f.get('cells',[]) if x['id']==cell['id'] and x['xy']==cell['xy']),None)
+        if still is None:
+            c['gem_cell']=None;return Wait('등록된 칸 건너뛰기')
+        if f.get('selected_flat')!=cell['xy']:
+            return A('빈 보석 칸 선택',*cell['xy'],o,C('account',row=c['row'],column=c['column'],gem_tab=True,grouped=False,selected_flat=cell['xy']), max_attempts=2,on_timeout='gem_cell_selection_failed')
+        if f.get('register_action'):
+            return tap('보석 등록 목록',980,683,o,C('registration_candidates'))
+        c['page_seen'].append(cell['id']);c['gem_cell']=None
+        return Wait('등록 재료 없는 칸 건너뛰기')
+    held=c.get('gem_unverified',{}).get(f"{c['row']}:{c['column']}",[])
+    cells=[x for x in f.get('cells',[]) if x['red'] and x['id'] not in c['page_seen'] and x['id'] not in held]
+    if cells:
+        c['gem_cell']=cells[0];return gem_registration(p,o)
+    if c['bottom_hits']>=2:
+        next_tab(c,gem=True);return Wait('보석 목록 끝: 다음 종류')
+    # Scroll toward lower list entries: finger moves from bottom to top.
+    return A('보석 목록 하단 탐색',820,582,o,
+             C('account',row=c['row'],column=c['column'],gem_tab=True,grouped=False),
+             confirmations=2,event='account_scroll',max_attempts=1,
+             data={'gesture':'swipe','end':[820,348],'duration':300,
+                   'before':f.get('list_token',''),'up':False})
+
+
+def same_target(c,f):
+    return (f.get('row')==c['row'] and f.get('column')==c['column']
+            and f.get('selected_grid')==c.get('grid')
+            and (f.get('selected_slot',-1)<0 or f.get('selected_slot')==c.get('slot')))
+
+
+def target_receipt(c,**extra):
+    return C('account',row=c['row'],column=c['column'],selected_grid=c['grid'],**extra)
+
+
+def breakthrough(p,o):
+    c,f,s=p.ctx,o.facts,o.state;init(c)
+    stage=c['upgrade_stage']
+    if s=='material_warning':
+        return tap('잠긴 재료 안내 닫기',640,565,o,C('transcend'))
+    if s=='transcend':
+        if not c.get('grid') or c.get('slot',-1)<0:
+            return tap('돌파 대상 다시 확인',40,72,o,C('account'))
+        count=f.get('material_count',0)
+        if stage=='transcend_ready':
+            if count<1:return Wait('선택 재료 확인 중',protected=True)
+            return tap('돌파 시작',450,680,o,target_receipt(c),kind='commit',delay=2.6,
+                       timeout=30,confirmations=2,event='transcended',
+                       data={'receipt_changed':'slot_token','before':c.get('before_slot','')})
+        if count>=5 or (c.get('material_bottom') and count>0):
+            return tap('재료 선택 완료',930,680,o,C('transcend',material_count=count),
+                       event='transcend_ready',delay=.12)
+        available=[m for m in f.get('materials',[]) if not m['selected']]
+        if available and not c.get('material_bottom'):
+            return A('돌파 재료 선택',*available[0]['xy'],o,C('transcend',material_count=count+1),C('material_warning'),
+                     timeout=2,max_attempts=1,on_timeout='material_stalled')
+        if c.get('material_bottom'):
+            c['upgrade_stage']='skip'
+            return tap('돌파 재료 없음: 복귀',40,72,o,C('account'),event='upgrade_done')
+        return scroll(o,(1160,335,565),'material_scroll')
+    if s=='evolution_choice':
+        if stage not in ('evolve','evolving') or not c.get('grid'):
+            return tap('진화 대상 다시 확인',1230,76,o,C('account'))
+        xy=f.get('evolve_xy')
+        if not xy:return Wait('신화 각성 진화 버튼 확인 중 (변환 선택 안 함)',protected=True)
+        return A('신화 각성 진화 선택',*xy,o,C('evolution_prep'))
+    if s=='evolution_prep':
+        if stage!='evolve':return Wait('현재 돌파 장비의 진화 준비 여부 확인 중',protected=True)
+        return tap('장비 신화각성 시작',450,680,o,target_receipt(c,action='enhance'),
+                   kind='commit',delay=.2,timeout=30,confirmations=2,event='equipment_evolved')
+    if s=='equipment_enhance':
+        if stage!='gold':return Wait('이번 작업에서 진화한 장비만 골드 강화합니다.',protected=True)
+        if not f.get('gold_on'):
+            if not f.get('gold_off'):return Wait('골드 강화 체크 상태 확인 중',protected=True)
+            return tap('골드로 강화 체크',350,73,o,C('equipment_enhance',gold_on=True))
+        return tap('골드 강화 시작',450,680,o,C('gold_confirm'),event='arm_gold')
+    if s=='gold_confirm':
+        if stage!='gold' or c.get('armed')!='gold':
+            return tap('골드 강화 대상 재확인',520,687,o,C('equipment_enhance'),event='disarm')
+        return tap('골드 강화 실행',760,687,o,target_receipt(c),kind='commit',delay=.2,timeout=30,
+                   confirmations=2,event='upgrade_done')
+    if s=='account' and stage in ('after_transcend','evolve','gold'):
+        # Do not navigate to a different row/grid between evolution and gold enhancement.
+        if not same_target(c,f):return Wait('돌파한 장비 선택이 달라졌습니다. 원래 장비를 복원하면 이어갑니다.',protected=True)
+        if stage=='after_transcend':
+            if f.get('action')=='myth':c['upgrade_stage']='evolve'
+            else:
+                mark_upgrade(c, f);return Wait('처리한 장비 표시 후 다음 장비')
+        if c['upgrade_stage']=='evolve':
+            if f.get('action')!='myth':return Wait('신화각성 활성화 확인 중',protected=True)
+            return tap('현재 장비 신화각성',1150,683,o,C('evolution_choice'))
+        if f.get('action')!='enhance':return Wait('진화한 장비 강화 버튼 확인 중',protected=True)
+        return tap('같은 장비 강화',1150,683,o,C('equipment_enhance'))
+    nav=view(p,o,grouped=True)
+    if nav:return nav
+    if not c.get('grid'):
+        choices=[x for x in f.get('grid_dots',[]) if x not in c['visited']]
+        if not choices:next_tab(c);return Wait('돌파 다음 종류 확인')
+        c.update(grid=choices[0],page=0,bottom_hits=0,touched=[],touched_keys=[],scroll_count=0,reset_scroll=True)
+    if f.get('selected_grid')!=c['grid']:
+        return tap('돌파할 장비 종류 선택',c['grid'][0]+35,c['grid'][1]+35,o,
+                   target_receipt(c),event='reset_page')
+    if c['reset_scroll']:
+        if c['bottom_hits']>=2:c.update(reset_scroll=False,page=0,bottom_hits=0,scroll_count=0)
+        else:return scroll(o,(1190,349,581),'account_reset_scroll',up=True)
+    targets=[i for i in f.get('slot_dots',[]) if i not in f.get('empty_slots',[])
+             and f"{c['page']}:{i}" not in c['touched']
+             and (i>=len(f.get('right_cards',[])) or f['right_cards'][i]['key'] not in c['touched_keys'])]
+    if targets:
+        i=targets[0];c['slot']=i
+        if f.get('selected_slot')!=i:
+            xy=f['right_cards'][i]['xy'] if f.get('right_cards') else [1060,REG_RIGHT[i][1]]
+            return A('등록된 돌파 대상 선택',*xy,o,target_receipt(c,selected_slot=i))
+        if f.get(f'filled_{i}') and f.get('action')=='transcend':
+            c.update(before_slot=f.get('slot_token',''),before_key=f.get('slot_key',''),material_bottom=False,material_stalls=0)
+            return tap('초월 열기',1150,683,o,C('transcend'))
+        c['touched'].append(f"{c['page']}:{i}");return Wait('초월 불가 슬롯 건너뛰기')
+    if c['bottom_hits']>=2:
+        c['visited'].append(c['grid']);c.update(grid=[],slot=-1,page=0,bottom_hits=0)
+        return Wait('현재 장비 슬롯 검사 완료')
+    return scroll(o,(1190,349,581),'account_scroll')
+
+
+def mark_upgrade(c, facts=None):
+    for key in (c.get('before_key'),(facts or {}).get('slot_key')):
+        if key and key not in c['touched_keys']:c['touched_keys'].append(key)
+    key=f"{c['page']}:{c['slot']}"
+    if key not in c['touched']:c['touched'].append(key)
+    c.update(upgrade_stage='scan',armed='',slot=-1)
+    c['upgraded']=c.get('upgraded',0)+1
+
+
+def gem_awakening(p,o):
+    c,f,s=p.ctx,o.facts,o.state;init(c)
+    if s=='material_warning':return tap('잠긴 보석 재료 안내 닫기',640,565,o,C('gem_awakening'))
+    if s=='gem_awaken_result':
+        return tap('보석 신화각성 결과 확인',1208,698,o,C('equipment'),event='gem_awaken_return')
+    if s=='gem_awakening':
+        if not c.get('gem_target'):
+            return tap('각성 대상 분류부터 확인',40,72,o,C('equipment'))
+        count=f.get('material_count',0)
+        if count==2:
+            return tap('보석 신화각성 시작',460,690,o,C('gem_awaken_result'),kind='commit',delay=.2,
+                       timeout=30,event='gem_awakened')
+        choices=[m for m in f.get('materials',[]) if not m['selected']]
+        if choices and not c.get('material_bottom'):
+            return A('각성 재료 보석 선택',*choices[0]['xy'],o,C(s,material_count=count+1),C('material_warning'),
+                     timeout=2,max_attempts=1,on_timeout='material_stalled')
+        if c.get('material_bottom'):
+            c['gem_skip'].append(c['gem_target']['id']);c['gem_target']={}
+            return tap('재료 부족 보석 건너뛰기',40,72,o,C('equipment'))
+        return scroll(o,(1160,340,570),'material_scroll')
+    if s=='home':return tap('영웅 관리',55,675,o,C('hero'))
+    if s=='hero':return tap('장비 관리',740,694,o,C('equipment'))
+    if s=='account':return tap('장비 관리',1150,139,o,C('equipment'))
+    if s!='equipment':return Wait('장비 관리 보석 목록 확인 중')
+    if not f.get('gem_tab'):return tap('보석 관리 탭',669,132,o,C('equipment',gem_tab=True))
+    if not f.get('awaken_filter'):
+        if f.get('filter_choice'):
+            return A('각성 필터 선택',*f['filter_choice'],o,C('equipment',awaken_filter=True))
+        return tap('등급 필터 열기',1194,186,o,C('equipment'),event='filter_open',delay=.12)
+    if c.get('gem_reset'):
+        if c['bottom_hits']>=2:
+            c.update(gem_reset=False,bottom_hits=0,scroll_count=0)
+        else:return scroll(o,(930,300,580),'gem_reset_scroll',up=True)
+    if not c.get('gem_seek'):
+        kinds=('red','blue','green');available=[k for k in kinds if k not in c['gem_exhausted']]
+        if not available:return Wait('각성 가능한 보석 검사 완료',completed=True)
+        order=kinds[c['gem_turn']%3:]+kinds[:c['gem_turn']%3]
+        c['gem_seek']=min(available,key=lambda k:(c['gem_counts'][k],order.index(k)))
+    target=c.get('gem_target')
+    if target:
+        visible=next((g for g in f.get('gems',[]) if g['id']==target['id']),None)
+        if not visible:
+            # Selection border changes the image hash; identify same location/type too.
+            visible=next((g for g in f.get('gems',[]) if g['xy']==target['xy'] and g['type']==target['type']),None)
+        if not visible:c['gem_target']={};return Wait('각성 목록 갱신 확인')
+        if not visible['selected']:
+            return A('균등 각성 대상 보석 선택',*visible['xy'],o,C('equipment',selected_gem=visible['xy']),event='gem_selected',delay=.12,timeout=2,max_attempts=2,on_timeout='gem_selection_failed')
+        if f.get('myth_action'):
+            c.update(material_bottom=False,material_stalls=0)
+            return tap('보석 신화각성 열기',335,688,o,C('gem_awakening'))
+        c['gem_skip'].append(target['id']);c['gem_target']={};return Wait('신화각성 불가 보석 건너뛰기')
+    choices=[g for g in f.get('gems',[]) if g['type']==c['gem_seek'] and g['id'] not in c['gem_skip']]
+    if choices:
+        c['gem_target']=choices[0];return gem_awakening(p,o)
+    if c['bottom_hits']>=2:
+        c['gem_exhausted'].append(c['gem_seek'])
+        c.update(gem_seek='',gem_reset=True,bottom_hits=0,scroll_count=0)
+        return Wait('해당 종류 재료 소진: 다음 색상 확인')
+    return scroll(o,(930,350,580),'gem_scroll')
+
+
+def same_gem_page(before, after):
+    # Exact hashes are useful but not necessary: card glints and 1-2 px bounce
+    # change the old hash even when the list has not advanced.
+    if before.get('list_token') and before.get('list_token') == after.get('list_token'):
+        return True
+    x, y = before.get('gem_page_signature'), after.get('gem_page_signature')
+    if not x or not y:
+        return False
+    old = [(c['left'], c['top'], c['red']) for c in before.get('cells', [])]
+    new = [(c['left'], c['top'], c['red']) for c in after.get('cells', [])]
+    if len(old) != len(new) or any(a[0] != b[0] or abs(a[1]-b[1]) > 6 or a[2] != b[2]
+                                  for a,b in zip(old,new)):
+        return False
+    try:
+        x,y = bytes.fromhex(x), bytes.fromhex(y)
+    except (TypeError, ValueError):
+        return False
+    if len(x) != 960 or len(y) != 960:
+        return False
+    return sum(abs(a-b) for a,b in zip(x,y))/len(x) <= 4.5
+
+
+def completed(p,a,o):
+    c=p.ctx;init(c);e=a.event
+    if e=='reset_page':c.update(page=0,page_seen=[],bottom_hits=0,scroll_count=0,reset_scroll=p.mode!='gem_register')
+    if e in ('account_scroll','account_reset_scroll','gem_scroll','gem_reset_scroll','material_scroll'):
+        unchanged=a.data.get('before')==o.facts.get('list_token','')
+        if p.mode=='gem_register' and e=='account_scroll':
+            unchanged=same_gem_page(a.source.facts,o.facts)
+        c['bottom_hits']=c['bottom_hits']+1 if unchanged else 0
+        c['scroll_count']+=1
+        if not unchanged and e=='account_scroll':c['page']+=1
+        if e=='material_scroll' and c['bottom_hits']>=2:c['material_bottom']=True
+        # A non-converging list is exposed, never treated as successful completion.
+        if c['scroll_count']>(40 if p.mode=='gem_register' else 250) and not (p.mode=='gem_register' and c['bottom_hits']>=2):c['scan_error']=True
+    elif e=='gem_registered':
+        c['registered']+=1;c['gem_cell']=None;c['armed']='';c['bottom_hits']=0
+    elif e=='transcend_ready':c['upgrade_stage']='transcend_ready'
+    elif e=='transcended':c['upgrade_stage']='after_transcend'
+    elif e=='equipment_evolved':c['upgrade_stage']='gold'
+    elif e=='arm_gold':c['armed']='gold'
+    elif e=='upgrade_done':mark_upgrade(c,o.facts)
+    elif e=='gem_awakened':
+        t=c.get('gem_target',{}).get('type')
+        if t in c['gem_counts']:c['gem_counts'][t]+=1
+        c['gem_turn']=(c['gem_turn']+1)%3
+    elif e=='gem_awaken_return':
+        c.update(gem_target={},gem_seek='',gem_reset=True,bottom_hits=0,scroll_count=0)

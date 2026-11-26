@@ -1,0 +1,8 @@
+NewSK V8.1.4 — mode 9 only
+- Start from visible empty gem slots immediately, no rewind gesture at startup, tab changes, or uncertain returns.
+- Literal downward drag in Android coordinates (820,348) -> (820,582), 300 ms. Other modes' gestures unchanged.
+- Local navigation delay 0.25 s, final registration/server response delay 0.7 s; still verify screen after each action.
+- After 2 s and two matching stable account return frames, quarantine an ambiguous registration instead of waiting 30 s. Do not count it as success or replay the commit. Unrecognized/modal results retain durable intent.
+- Existing checkpoint reverse/rewind navigation is discarded; pending final registrations are preserved.
+- A one-direction scan may omit regions if the game starts at the opposite edge; no claim of exhaustive slot coverage. Check actual MEmu behavior.
+- No live Windows/MEmu execution available. 188 unit/regression tests: 187 passed, 1 skipped.
