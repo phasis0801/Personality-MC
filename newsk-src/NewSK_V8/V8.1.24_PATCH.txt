@@ -1,0 +1,2 @@
+NewSK V8.1.24
+Modes 9 and 11: scope scroll receipts to their originating list, add text-area comparison tolerant of small animation changes, separate transcend material traversal counters from equipment traversal, and use bounded scan limits without marking uncertain scans complete. Preserve mode 10 one initial descent per group and all other workflow behavior. No emulator validation.

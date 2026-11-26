@@ -10,7 +10,10 @@ def tap(name,x,y,o,*expected,**kw):return A(name,x,y-32,o,*expected,**kw)
 def scroll(o,region,event='scroll',up=False):
     x,top,bottom=region
     start,end=(top,bottom) if up else (bottom,top)
-    return A('목록 처음으로' if up else '목록 조금 내리기',x,start,o,C(o.state),
+    scope={k:o.facts[k] for k in ('row','column','selected_grid','grouped','equipment_tab','gem_tab') if k in o.facts} if o.state=='account' else {}
+    if o.state=='transcend' and 'material_count' in o.facts:
+        scope['material_count']=o.facts['material_count']
+    return A('목록 처음으로' if up else '목록 조금 내리기',x,start,o,C(o.state,**scope),
              delay=.28,confirmations=2,event=event,max_attempts=1,
              data={'gesture':'swipe','end':[x,end],'duration':600,
                    'before':o.facts.get('list_token',''),'up':up})
@@ -197,7 +200,8 @@ def breakthrough(p,o):
             xy=f['right_cards'][i]['xy'] if f.get('right_cards') else [1060,REG_RIGHT[i][1]]
             return A('등록된 돌파 대상 선택',*xy,o,target_receipt(c,selected_slot=i))
         if f.get(f'filled_{i}') and f.get('action')=='transcend':
-            c.update(before_slot=f.get('slot_token',''),before_key=f.get('slot_key',''),material_bottom=False,material_stalls=0)
+            c.update(before_slot=f.get('slot_token',''),before_key=f.get('slot_key',''),material_bottom=False,material_stalls=0,
+                     breakthrough_material_hits=0,breakthrough_material_scrolls=0)
             return tap('초월 열기',1150,683,o,C('transcend'))
         c['touched'].append(f"{c['page']}:{i}");return Wait('초월 불가 슬롯 건너뛰기')
     if c['bottom_hits']>=2:
@@ -425,18 +429,49 @@ def gem_awakening(p,o):
     return Wait('마지막 보석 신화각성 버튼 비활성 · 화면 확인 필요',protected=True)
 
 
+def same_scroll_scope(before,after):
+    return all(before.get(k)==after.get(k) for k in
+               ('row','column','selected_grid','grouped','gem_tab','equipment_tab','material_count'))
+
+
+def signature_distance(x,y):
+    try:
+        a,b=bytes.fromhex(x),bytes.fromhex(y)
+        if len(a)!=len(b) or len(a)<960:return None
+        return sum(abs(u-v) for u,v in zip(a,b))/len(a)
+    except (TypeError,ValueError):
+        return None
+
+
+def same_breakthrough_page(before,after,material=False):
+    if not same_scroll_scope(before,after):return False
+    key='materials' if material else 'right_cards'
+    a,b=before.get(key,[]),after.get(key,[])
+    if len(a)!=len(b):return False
+    if any(abs(u['xy'][0]-v['xy'][0])>6 or abs(u['xy'][1]-v['xy'][1])>8 or
+           u.get('selected')!=v.get('selected') or u.get('red')!=v.get('red') or
+           u.get('empty')!=v.get('empty') for u,v in zip(a,b)):return False
+    d=signature_distance(before.get('scroll_text_signature',''),after.get('scroll_text_signature',''))
+    if d is not None:return d<=3.0
+    # Old synthetic observations and checkpoints lack the new signature.
+    return bool(before.get('list_token') and before['list_token']==after.get('list_token'))
+
+
 def same_gem_page(before, after):
-    # Exact hashes are useful but not necessary: card glints and 1-2 px bounce
-    # change the old hash even when the list has not advanced.
+    if not same_scroll_scope(before,after):return False
+    # Compare visible geometry and the whole text area, even on pages with
+    # no red empty slots. A changed text page is not a stationary list.
+    old = [(c['left'], c['top'], c['red']) for c in before.get('cells', [])]
+    new = [(c['left'], c['top'], c['red']) for c in after.get('cells', [])]
+    if len(old) != len(new) or any(a[0] != b[0] or abs(a[1]-b[1]) > 8 or a[2] != b[2]
+                                  for a,b in zip(old,new)):
+        return False
+    d=signature_distance(before.get('scroll_text_signature',''),after.get('scroll_text_signature',''))
+    if d is not None:return d<=3.0
     if before.get('list_token') and before.get('list_token') == after.get('list_token'):
         return True
     x, y = before.get('gem_page_signature'), after.get('gem_page_signature')
     if not x or not y:
-        return False
-    old = [(c['left'], c['top'], c['red']) for c in before.get('cells', [])]
-    new = [(c['left'], c['top'], c['red']) for c in after.get('cells', [])]
-    if len(old) != len(new) or any(a[0] != b[0] or abs(a[1]-b[1]) > 6 or a[2] != b[2]
-                                  for a,b in zip(old,new)):
         return False
     try:
         x,y = bytes.fromhex(x), bytes.fromhex(y)
@@ -489,6 +524,24 @@ def completed(p,a,o):
                 c['awaken_forward_cycle']=not has_text or c['awaken_cycle_hits']>=3
             else:
                 c.update(awaken_cycle_hits=0,awaken_forward_cycle=False)
+        return
+    if p.mode=='breakthrough' and e in ('account_scroll','account_reset_scroll','material_scroll'):
+        material=e=='material_scroll'
+        if not same_scroll_scope(a.source.facts,o.facts):
+            # No progress or exhaustion may be inferred from a different tab.
+            c['scan_error']=True
+            return
+        unchanged=same_breakthrough_page(a.source.facts,o.facts,material)
+        hk='breakthrough_material_hits' if material else 'bottom_hits'
+        ck='breakthrough_material_scrolls' if material else 'scroll_count'
+        c[hk]=c.get(hk,0)+1 if unchanged else 0
+        c[ck]=c.get(ck,0)+1
+        if material:
+            if c[hk]>=2:c['material_bottom']=True
+            elif c[ck]>=40:c['scan_error']=True
+        else:
+            if e=='account_scroll' and not unchanged:c['page']+=1
+            if c[ck]>=80 and c[hk]<2:c['scan_error']=True
         return
     if e in ('account_scroll','account_reset_scroll','gem_scroll','gem_reset_scroll','material_scroll'):
         unchanged=a.data.get('before')==o.facts.get('list_token','')

@@ -137,6 +137,14 @@ class Engine:
                 if pending and pending['action'].get('event') in ('gem_scroll','gem_reset_scroll') and pending['action'].get('kind')!='commit':
                     pending=None
             self.journal.event('resume','각성 그룹별 최초 하단 탐색 기록 유지 · 반복 스크롤 방지')
+        if self.planner.mode in ('gem_register','breakthrough') and not self.planner.ctx.get('scroll_scope_v8124'):
+            c=self.planner.ctx
+            c.update(scroll_scope_v8124=True,bottom_hits=0,scroll_count=0,
+                     breakthrough_material_hits=0,breakthrough_material_scrolls=0)
+            c.pop('scan_error',None)
+            if pending and pending['action'].get('event') in ('account_scroll','account_reset_scroll','material_scroll') and pending['action'].get('kind')!='commit':
+                pending=None
+            self.journal.event('resume','목록별 스크롤 판정 갱신 · 기존 완료 및 거래 기록 유지')
         if self.planner.mode == 'gem_register':
             c = self.planner.ctx
             if not c.get('gem_end_v816'):

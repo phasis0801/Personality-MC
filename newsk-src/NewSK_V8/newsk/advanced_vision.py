@@ -49,6 +49,16 @@ def awaken_list_signature(img, material=False):
     return cv2.resize(gray,(48,28),interpolation=cv2.INTER_AREA).tobytes().hex()
 
 
+def scroll_text_signature(img, boxes):
+    # Limit comparison to card text columns. Ignore icon sparkle and panels.
+    strips=[]
+    for x,y,w,h in boxes:
+        patch=img[y:y+h,x:x+w]
+        gray=cv2.cvtColor(patch,cv2.COLOR_BGR2GRAY)
+        strips.append(cv2.resize(gray,(36,40),interpolation=cv2.INTER_AREA))
+    return np.concatenate(strips,axis=1).tobytes().hex()
+
+
 def blue(img, box):
     x,y,w,h=box;p=img[y:y+h,x:x+w].astype(float)
     if not p.size:return False
@@ -234,6 +244,7 @@ def special(img,mode):
         count=sum(colored_icon(img,(x,275,80,85)) for x in (70,180,290,400,510))
         return 'transcend',{'material_count':count,'materials':materials(img),
                             'list_token':token(img,(635,150,580,455)),
+                            'scroll_text_signature':scroll_text_signature(img,[(770,145,425,455)]),
                             'done_active':has(img,'material_done')}
     if has(img,'evolution_prep'):
         return 'evolution_prep',{}
@@ -263,6 +274,7 @@ def enrich(img,state,facts,mode):
         if mode=='breakthrough':
             cards=right_cards(img)
             facts['right_cards']=cards
+            facts['scroll_text_signature']=scroll_text_signature(img,[(995,202,213,405)])
             facts['slot_dots']=[i for i,k in enumerate(cards) if k['red']]
             facts['empty_slots']=[i for i,k in enumerate(cards) if k['empty']]
             facts['selected_slot']=next((i for i,k in enumerate(cards) if k['selected']),-1)
@@ -273,6 +285,7 @@ def enrich(img,state,facts,mode):
         if mode=='gem_register' and facts['grouped'] is False:
             facts['cells']=flat_cells(img)
             facts['gem_page_signature']=gem_page_signature(img)
+            facts['scroll_text_signature']=scroll_text_signature(img,[(334,200,219,405),(666,200,219,405),(998,200,219,405)])
             facts['register_action']=has(img,'reg_button') and v.reg_red_at(img,908,662)
             facts['selected_flat']=selected_flat(img, facts['cells'])
             for cell in facts['cells']:
