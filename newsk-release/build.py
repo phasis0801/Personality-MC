@@ -43,8 +43,8 @@ def main():
     archive = OUT / ("NewSK_V" + version + ".zip")
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for name, data in sorted(files.items()):
-            z.writestr("NewSK_V8/" + name, data)
-        z.writestr("NewSK_V8/SHA256SUMS.txt", sums)
+            z.writestr(zipfile.ZipInfo("NewSK_V8/" + name, (2020, 1, 1, 0, 0, 0)), data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+        z.writestr(zipfile.ZipInfo("NewSK_V8/SHA256SUMS.txt", (2020, 1, 1, 0, 0, 0)), sums, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "stage"
         stage_archive(archive, stage, version)
