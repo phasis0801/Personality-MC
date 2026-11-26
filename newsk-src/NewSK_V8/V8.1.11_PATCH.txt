@@ -1,0 +1,3 @@
+NewSK V8.1.11
+- Accessory: tap the six-star-or-lower bulk selection once per batch. Wait up to 5 seconds for the selection to appear; never retry the same intent, including after restart.
+- Preserve five-star selection and all other modes' timing/retry policy.

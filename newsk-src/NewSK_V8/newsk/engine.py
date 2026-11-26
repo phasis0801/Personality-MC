@@ -40,6 +40,12 @@ class Engine:
             return .7
         return .25 if self.planner.mode == 'gem_register' else .5
 
+    def _single_accessory_selection(self, action):
+        return (self.planner.mode == 'accessory'
+                and action.name == '판매 대상 자동 선택'
+                and action.xy == (535,443)
+                and action.source.facts.get('category') == 1)
+
     def restore(self):
         saved = self.checkpoint.load()
         if not saved:
@@ -74,6 +80,10 @@ class Engine:
         if pending:
             restored=Action.read(pending['action'])
             restored.delay=self._action_delay(restored)
+            if self._single_accessory_selection(restored):
+                # Upgrade already-sent pre-8.1.11 intents without replaying them.
+                restored.max_attempts = 1
+                restored.timeout = max(restored.timeout, 5)
             if restored.name == '강화 등급 선택창 열기' and restored.kind != 'commit':
                 restored.xy = (567,150)
                 pending['attempt'] = 1
@@ -174,7 +184,9 @@ class Engine:
                 self.journal.snapshot(reason, obs, self.planner.ctx, self.pending)
             except OSError:
                 pass
-        if self.advisor and self.clock() - self.wait_since >= 10:
+        # AI recovery must not clear or repeat an outstanding one-shot bulk selection.
+        if (self.advisor and self.clock() - self.wait_since >= 10
+                and not (self.pending and self._single_accessory_selection(Action.read(self.pending['action'])))):
             self._ai(obs)
         return .5 if protected else .25
 
@@ -416,7 +428,7 @@ class Engine:
                 # The final command itself is NEVER replayed by a timeout/restart.
                 return self._recover(action.name + '의 처리 결과를 기다립니다. 최종 명령 재전송 안 함.', obs, True)
             if source and self._source_frames >= 2:
-                if self.pending['attempt'] < action.max_attempts:
+                if self.pending['attempt'] < action.max_attempts and not self._single_accessory_selection(action):
                     self.recoveries += 1
                     self._send(action, obs, self.pending['attempt'] + 1)
                     return action.delay if self.planner.mode == 'soul' else max(.02, action.delay)

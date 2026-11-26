@@ -293,8 +293,12 @@ class Planner:
             source = {'category': category, 'selection': 'empty'}
             if category == 1:
                 condition['filter'] = source['filter'] = filt
+            # Six-star accessory bulk selection can fill all 60 slots in one tap.
+            # Repeating while the selection is still rendering opens a capacity warning.
+            single_tap = self.mode == 'accessory' and category == 1 and limit == 6
             action = at('판매 대상 자동 선택', x, 475, obs, C('sale', **condition), C('sale_shortage'),
-                        delay=.25, timeout=3, max_attempts=2, on_timeout='sale_empty')
+                        delay=.25, timeout=5 if single_tap else 3,
+                        max_attempts=1 if single_tap else 2, on_timeout='sale_empty')
             action.source = C('sale', **source)
             return action
         return Wait('장비 정리로 복귀할 화면 확인 중')
