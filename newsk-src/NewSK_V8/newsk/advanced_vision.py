@@ -188,6 +188,7 @@ def enrich(img,state,facts,mode):
         facts['gem_tab']=has(img,'equipment_gem_tab')
         facts['awaken_filter']=locate(img,'filter_awakened',[1055,132,1172,172]) is not None
         facts['filter_choice']=locate(img,'filter_awakened',[1010,175,1220,600]) or []
+        facts['filter_menu']=bool(facts['filter_choice'])
         facts['myth_action']=has(img,'gem_awaken_button')
         facts['gems']=gem_inventory(img) if facts['gem_tab'] else []
         facts['selected_gem']=next((g['xy'] for g in facts['gems'] if g['selected']),[])

@@ -55,6 +55,14 @@ class Engine:
             return
         self.planner.ctx = saved['context']
         pending = saved.get('pending')
+        if (self.planner.mode == 'gem_awaken' and pending
+                and pending['action'].get('event') == 'filter_open'
+                and pending['action'].get('kind') != 'commit'
+                and tuple(pending['action'].get('xy', ())) != (1115,154)):
+            # Old navigation clicked the sort arrow. Re-observe before opening
+            # the filter; do not replay that obsolete coordinate.
+            pending = None
+            self.journal.event('resume','이전 등급 필터 화살표 명령 폐기 · 현재 화면 재검사')
         if self.planner.mode == 'gem_register':
             c = self.planner.ctx
             if not c.get('gem_end_v816'):

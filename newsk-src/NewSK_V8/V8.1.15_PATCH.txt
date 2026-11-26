@@ -1,0 +1,5 @@
+NewSK V8.1.15
+- Gem awakening: open grade filter by tapping the text field (1115,154 Android), not the sort arrow (1194,154).
+- Confirm the dropdown is visible before selecting the awakened-grade option; avoid immediate repeat taps.
+- Discard saved obsolete arrow navigation and re-observe the current screen.
+- Hero strength grade selector already uses the text field and remains unchanged.

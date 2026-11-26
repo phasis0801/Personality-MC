@@ -243,7 +243,13 @@ def gem_awakening(p,o):
     if not f.get('awaken_filter'):
         if f.get('filter_choice'):
             return A('각성 필터 선택',*f['filter_choice'],o,C('equipment',awaken_filter=True))
-        return tap('등급 필터 열기',1194,186,o,C('equipment'),event='filter_open',delay=.12)
+        # The arrow controls sort direction, not the filter dropdown.
+        action = tap('등급 필터 열기',1115,186,o,
+                     C('equipment',gem_tab=True,filter_menu=True),
+                     C('equipment',gem_tab=True,awaken_filter=True),
+                     event='filter_open',timeout=3,max_attempts=1)
+        action.source = C('equipment',gem_tab=True,awaken_filter=False,filter_menu=False)
+        return action
     if c.get('gem_reset'):
         if c['bottom_hits']>=2:
             c.update(gem_reset=False,bottom_hits=0,scroll_count=0)
