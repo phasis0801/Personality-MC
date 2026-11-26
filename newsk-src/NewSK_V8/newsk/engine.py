@@ -204,8 +204,13 @@ class Engine:
             self._gem_return_signature = None
             self._gem_return_frames = 0
             return False
+        # The page hash changes with sparkle even when the visible cells are fixed.
+        # Geometry and selection state provide a stable return receipt, not proof
+        # of a successful registration.
+        cells = tuple(sorted((tuple(k.get('xy', [])), bool(k.get('red')), bool(k.get('selected')))
+                             for k in f.get('cells', [])))
         signature = (f['row'], f['column'], tuple(f.get('selected_flat', [])),
-                     f.get('occupied_action'), f.get('register_action'), f.get('list_token'))
+                     f.get('occupied_action'), f.get('register_action'), cells)
         self._gem_return_frames = self._gem_return_frames + 1 if signature == self._gem_return_signature else 1
         self._gem_return_signature = signature
         if self._gem_return_frames < 2:
@@ -319,6 +324,8 @@ class Engine:
             return .5
         c.update(launcher_attempts=attempts+1,launcher_last_wall=self.wall(),
                  launcher_entry_pending=True,launcher_entry_tapped=False)
+        c.pop('title_taps_v813',None)
+        c.pop('title_last_wall',None)
         self._entry_previous = None
         self._entry_frames = 0
         self._entry_stable_since = None
@@ -332,43 +339,34 @@ class Engine:
         return .5
 
     def _launcher_entry(self, obs):
-        # User confirmed that a single touch is needed after NewSK relaunch.
-        # No title fixture is available: limit this fallback to a locally
-        # observed relaunch and a stable, nonblank, unclassified screen.
+        # Unknown screens are never touched merely because an app was restarted.
         c = self.planner.ctx
         age = max(0, self.wall() - c.get('launcher_last_wall', self.wall()))
         if age >= 90:
-            return self._pause('재실행 후 메인 진입 미확인 · 직접 화면 확인 후 F6 (자동 터치 재전송 안 함)', obs)
-        if c.get('launcher_entry_tapped'):
-            self.tell('재실행 후 화면 1회 터치 완료 · 메인 진입 확인 중')
+            return self._pause('재실행 후 메인 진입 미확인 · 직접 화면 확인 후 F6', obs)
+        self.tell('재실행 후 타이틀/메인 화면 인식 대기')
+        return .5
+
+    def _title_entry(self, obs):
+        c = self.planner.ctx
+        if not obs.local:
             return .5
-        image = obs.image
-        if (not obs.local or obs.state != 'unknown' or age < 10
-                or image is None or float(image[::16,::16].mean()) < 12
-                or float(image[::16,::16].std()) < 12):
-            self._entry_previous = None
-            self._entry_frames = 0
-            self._entry_stable_since = None
-            self.tell('재실행 후 화면 로딩/알림 확인 중 · 터치 보류')
+        count = c.get('title_taps_v813',0)
+        if count >= 3:
+            self.tell('타이틀 3회 터치 완료 · 메인 진입 확인 중')
+            if self.wall() - c.get('title_last_wall',self.wall()) >= 90:
+                return self._pause('타이틀 3회 터치 후 진입 미확인 · 수동 확인',obs)
             return .5
-        if self._entry_previous is None or frame_distance(self._entry_previous, image) > 6:
-            self._entry_frames = 1
-            self._entry_stable_since = self.clock()
-        else:
-            self._entry_frames += 1
-        self._entry_previous = image.copy()
-        if self._entry_frames < 3 or self.clock() - self._entry_stable_since < 1:
-            self.tell('재실행 후 진입 화면 안정화 대기')
+        if self.stable < 2 or self.wall() - c.get('title_last_wall',-1e9) < .5:
             return .5
-        # Persist before the touch; an uncertain ADB timeout or process restart
-        # may not replay it. Keep the original purchase/sale intent untouched.
-        c['launcher_entry_tapped'] = True
+        c['title_taps_v813'] = count+1
+        c['title_last_wall'] = self.wall()
         self._save(force=True)
-        self.journal.event('relaunch_entry','NewSK 재실행 후 진입 화면 1회 터치',xy=[640,360])
-        self.tell('NewSK 재실행 후 진입 화면 1회 터치')
+        self.journal.event('relaunch_entry',f'타이틀 화면 터치 {count+1}/3',xy=[640,360])
+        self.tell(f'타이틀 화면 터치 {count+1}/3')
         self.transport.tap(640,360)
         self.recoveries += 1
-        return .7
+        return .5
 
     def step(self):
         if self.stop.is_set():
@@ -384,6 +382,12 @@ class Engine:
         obs = self._observe()
         if obs.state == 'app_launcher':
             return self._launcher(obs)
+        if obs.state == 'game_title':
+            return self._title_entry(obs)
+        if obs.local and obs.state not in UNKNOWN_STATES and obs.state not in ('network_error','network_connecting') and self.stable >= 2:
+            if self.planner.ctx.pop('title_taps_v813',None) is not None:
+                self.planner.ctx.pop('title_last_wall',None)
+                self._save(force=True)
         if obs.local and obs.state not in UNKNOWN_STATES and obs.state != 'network_error' and self.stable >= 2:
             if obs.state != 'network_connecting' and self.planner.ctx.pop('launcher_attempts', None) is not None:
                 self.planner.ctx.pop('launcher_last_wall', None)

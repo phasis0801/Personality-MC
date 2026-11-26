@@ -4,6 +4,7 @@ import numpy as np
 from . import vision_core as v
 from .types import Observation
 from . import advanced_vision as av
+from .title_screen import is_title_screen
 
 UNKNOWN_STATES = {'unknown', 'alert'}
 
@@ -22,6 +23,8 @@ def frame_distance(a, b):
 
 class Detector:
     def observe(self, img, mode='hero'):
+        if is_title_screen(img):
+            return Observation('game_title', {}, fingerprint(img), img)
         special = av.special(img, mode)
         if special:
             return Observation(special[0], special[1], fingerprint(img), img)

@@ -1,0 +1,5 @@
+NewSK V8.1.13
+- Diagnostics: total cap 30; consecutive same-screen automatic issue cap 5. Manual exports bypass repeat suppression, but count toward total. Prefer retaining manual files. Atomic write, CRC check, file existence/size and real folder logging.
+- Display version dynamically.
+- Recognize the supplied title logo and touch message; up to three center touches 0.5s apart while still on the title. Remove unclassified-screen fallback. Preserve pending transaction.
+- Gem return: use stable cell geometry instead of volatile list token; retain uncertainty rather than counting or resending a commit.

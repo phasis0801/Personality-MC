@@ -9,7 +9,8 @@ from tkinter import ttk, filedialog, messagebox
 from .advisor import Advisor, PROVIDERS
 from .credentials import KeyStore
 from .engine import Engine
-from .journal import Journal
+from .journal import Journal, debug_folder
+from . import __version__
 from .planner import Planner
 from .storage import Checkpoint, DeviceLock, load_settings, save_settings
 from .transport import Adb
@@ -31,7 +32,7 @@ class App:
         self.keyboard = None
         self.closed = False
         self.busy = False
-        root.title('NewSK Ver.8.1.10 — 상태 확인 · 자동 복구')
+        root.title(f'NewSK Ver.{__version__} — 상태 확인 · 자동 복구')
         root.geometry(f'800x{min(900,root.winfo_screenheight()-70)}')
         root.minsize(760, min(720,root.winfo_screenheight()-70))
         family = '맑은 고딕' if os.name == 'nt' else 'Noto Sans CJK KR'
@@ -44,7 +45,7 @@ class App:
         style.configure('Status.TLabel', font=(family, 11, 'bold'))
         wrap = ttk.Frame(root, padding=16)
         wrap.pack(fill='both', expand=True)
-        ttk.Label(wrap, text='NewSK Ver.8.1.10', style='Title.TLabel').pack(anchor='w')
+        ttk.Label(wrap, text=f'NewSK Ver.{__version__}', style='Title.TLabel').pack(anchor='w')
         ttk.Label(wrap, text='화면을 확인하고, 멈춘 단계에서 이어갑니다.').pack(anchor='w', pady=(3, 12))
         tabs = ttk.Notebook(wrap)
         tabs.pack(fill='x')
@@ -372,22 +373,29 @@ class App:
             self.post('log', '정지 F7 후 저장하세요. 복구가 막힌 경우에는 진단 ZIP이 자동 저장됩니다.')
             return
         try:
-            journal = Journal(ROOT, self.mode.get(), lambda text: self.post('log', text), (self.key.get(),))
-            journal.events.extend(engine.journal.events)
-            journal.actions.extend(engine.journal.actions)
-            journal.frames.extend(engine.journal.frames)
-            journal.snapshot('사용자 요청', engine.last_obs, engine.planner.ctx, engine.pending)
-            journal.close()
+            journal = Journal(ROOT, engine.planner.mode, lambda text: self.post('log', text),
+                              (self.key.get(), *self.provider_keys.values()))
+            try:
+                journal.events.extend(engine.journal.events)
+                journal.actions.extend(engine.journal.actions)
+                journal.frames.extend(engine.journal.frames)
+                path = journal.snapshot('사용자 요청', engine.last_obs, engine.planner.ctx, engine.pending, manual=True)
+                if path is not None:
+                    self.post('log', '수동 진단 저장 확인: ' + str(path))
+            finally:
+                journal.close()
         except Exception as e:
             self.post('log', '진단 저장 실패: ' + str(e))
 
     def open_debug(self):
-        path = ROOT / 'debug'
-        path.mkdir(exist_ok=True)
-        if os.name == 'nt':
-            os.startfile(path)
-        else:
-            self.post('log', str(path))
+        path = debug_folder(ROOT)
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            self.post('log', '실제 진단 폴더: ' + str(path))
+            if os.name == 'nt':
+                os.startfile(str(path))
+        except OSError as exc:
+            self.post('log', '진단 폴더 열기 실패: ' + str(path) + ' · ' + str(exc))
 
     def tick(self):
         if self.closed:
