@@ -34,6 +34,9 @@ class Engine:
         self._network_attempts = 0
         self._network_started = None
         self._pause_reason = ''
+        self._entry_previous = None
+        self._entry_frames = 0
+        self._entry_stable_since = None
 
     def _action_delay(self, action):
         if action.kind == 'commit' or action.data.get('server_response'):
@@ -314,13 +317,58 @@ class Engine:
         xy = obs.facts.get('launch_xy')
         if not xy or len(xy) != 2:
             return .5
-        c.update(launcher_attempts=attempts+1,launcher_last_wall=self.wall())
+        c.update(launcher_attempts=attempts+1,launcher_last_wall=self.wall(),
+                 launcher_entry_pending=True,launcher_entry_tapped=False)
+        self._entry_previous = None
+        self._entry_frames = 0
+        self._entry_stable_since = None
+        self._network_started = None
+        self._network_attempts = 0
         self._save(force=True)  # Persist retry bound before touching the launcher.
         self.journal.event('relaunch','게임 종료 감지 → 확인된 NewSK 아이콘 실행',attempt=attempts+1)
         self.tell('NewSK 재실행 · 구매/등록 결과 미확인 기록은 유지')
         self.transport.tap(*xy)
         self.recoveries += 1
         return .5
+
+    def _launcher_entry(self, obs):
+        # User confirmed that a single touch is needed after NewSK relaunch.
+        # No title fixture is available: limit this fallback to a locally
+        # observed relaunch and a stable, nonblank, unclassified screen.
+        c = self.planner.ctx
+        age = max(0, self.wall() - c.get('launcher_last_wall', self.wall()))
+        if age >= 90:
+            return self._pause('재실행 후 메인 진입 미확인 · 직접 화면 확인 후 F6 (자동 터치 재전송 안 함)', obs)
+        if c.get('launcher_entry_tapped'):
+            self.tell('재실행 후 화면 1회 터치 완료 · 메인 진입 확인 중')
+            return .5
+        image = obs.image
+        if (not obs.local or obs.state != 'unknown' or age < 10
+                or image is None or float(image[::16,::16].mean()) < 12
+                or float(image[::16,::16].std()) < 12):
+            self._entry_previous = None
+            self._entry_frames = 0
+            self._entry_stable_since = None
+            self.tell('재실행 후 화면 로딩/알림 확인 중 · 터치 보류')
+            return .5
+        if self._entry_previous is None or frame_distance(self._entry_previous, image) > 6:
+            self._entry_frames = 1
+            self._entry_stable_since = self.clock()
+        else:
+            self._entry_frames += 1
+        self._entry_previous = image.copy()
+        if self._entry_frames < 3 or self.clock() - self._entry_stable_since < 1:
+            self.tell('재실행 후 진입 화면 안정화 대기')
+            return .5
+        # Persist before the touch; an uncertain ADB timeout or process restart
+        # may not replay it. Keep the original purchase/sale intent untouched.
+        c['launcher_entry_tapped'] = True
+        self._save(force=True)
+        self.journal.event('relaunch_entry','NewSK 재실행 후 진입 화면 1회 터치',xy=[640,360])
+        self.tell('NewSK 재실행 후 진입 화면 1회 터치')
+        self.transport.tap(640,360)
+        self.recoveries += 1
+        return .7
 
     def step(self):
         if self.stop.is_set():
@@ -337,8 +385,13 @@ class Engine:
         if obs.state == 'app_launcher':
             return self._launcher(obs)
         if obs.local and obs.state not in UNKNOWN_STATES and obs.state != 'network_error' and self.stable >= 2:
-            if self.planner.ctx.pop('launcher_attempts', None) is not None:
+            if obs.state != 'network_connecting' and self.planner.ctx.pop('launcher_attempts', None) is not None:
                 self.planner.ctx.pop('launcher_last_wall', None)
+                self.planner.ctx.pop('launcher_entry_pending', None)
+                self.planner.ctx.pop('launcher_entry_tapped', None)
+                self._entry_previous = None
+                self._entry_frames = 0
+                self._entry_stable_since = None
                 self._save(force=True)
         if obs.state == 'network_error':
             return self._network(obs)
@@ -348,6 +401,8 @@ class Engine:
                 return self._pause('서버 접속 90초 초과 · 연결 확인 후 F6 (기존 결과 기록 보존)', obs)
             self.tell('서버 접속 시도 중 · 클릭 보류')
             return .5
+        if self.planner.ctx.get('launcher_entry_pending') and obs.state in UNKNOWN_STATES:
+            return self._launcher_entry(obs)
         if obs.local and obs.state not in UNKNOWN_STATES and self.stable >= 2:
             self._network_attempts=0
             self._network_started=None

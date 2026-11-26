@@ -1,0 +1,4 @@
+NewSK V8.1.12
+- After a verified NewSK launcher tap, wait at least 10 seconds and for a stable nonblank unclassified screen; perform one center touch (640,360) to enter the game.
+- Do not touch known loading, alerts or recognized game screens; persist one-shot intent before input. Preserve pending transactions.
+- If entry remains unconfirmed at 90 seconds, stop for manual review. Real title screen not supplied; synthetic tests cover the guarded fallback.
