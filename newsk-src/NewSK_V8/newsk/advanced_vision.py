@@ -115,6 +115,17 @@ def awakening_slot_count(img):
                blue(img,(edge+1,310,5,100)) for x,edge in ((177,158),(414,394)))
 
 
+AWAKEN_TAB_Y=(208,257,305,354,403,451,500,548)
+
+def awakening_tab(img):
+    scores=[]
+    for y in AWAKEN_TAB_Y:
+        b,g,r=cv2.split(img[y-17:y+17,65:83].astype(float))
+        scores.append(float(np.mean((b>100)&(b>r+50)&(b>g*1.15))))
+    active=[i for i,s in enumerate(scores) if s>.40]
+    return active[0] if len(active)==1 else -1
+
+
 def gem_inventory(img):
     out=[]
     for x in (230,617):
@@ -123,10 +134,11 @@ def gem_inventory(img):
             category=None
             for kind,label in [('green','stat_health'),('blue','stat_defense'),('red','stat_attack')]:
                 if locate(img,label,[x+80,y+20,x+380,min(610,y+70)],threshold=.80):category=kind;break
-            if category:
-                out.append({'xy':[x+195,y+60], 'type':category,
-                            'selected':blue(img,(x-2,y-7,7,110)),
-                            'id':token(img,(x+5,y+5,375,105))})
+            # Keep every detected card, including unknown stat types: the
+            # physical last card, not the last recognized stat, is the target.
+            out.append({'xy':[x+195,y+60], 'type':category or 'unknown',
+                        'selected':blue(img,(x-2,y-7,7,110)),
+                        'id':token(img,(x+5,y+5,375,105))})
     return out
 
 
@@ -237,6 +249,12 @@ def enrich(img,state,facts,mode):
         facts['filter_menu']=bool(facts['filter_choice'])
         facts['myth_action']=has(img,'gem_awaken_button')
         facts['gems']=gem_inventory(img) if facts['gem_tab'] else []
+        facts['awaken_tab']=awakening_tab(img) if facts['gem_tab'] else -1
+        # A blank inventory has no card titles or bright gem icons. Use this
+        # only after the filter/tab is verified and the bottom has settled.
+        patch=img[190:610,235:995]
+        facts['awaken_empty']=bool(not facts['gems'] and
+            float(np.mean(np.max(patch,axis=2)>150))<.015)
         facts['selected_gem']=next((g['xy'] for g in facts['gems'] if g['selected']),[])
         facts['list_token']=token(img,(230,205,770,400))
         facts['awaken_page_signature']=awaken_list_signature(img)

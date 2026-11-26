@@ -58,6 +58,18 @@ class Engine:
             return
         self.planner.ctx = saved['context']
         pending = saved.get('pending')
+        if self.planner.mode=='gem_awaken' and not self.planner.ctx.get('bottom_rule_v819'):
+            c=self.planner.ctx
+            c.update(bottom_rule_v819=True,awaken_active_tab=None,awaken_done_tabs=[],
+                     gem_reset=False,bottom_hits=0,scroll_count=0,awaken_scroll_history=[],
+                     awaken_forward_cycle=False,awaken_rewind_cycle=False,awaken_partial_scan=False)
+            c.pop('scan_error',None)
+            # Keep only an unresolved final awakening transaction, including its
+            # target for receipt accounting. Old selection/navigation is stale.
+            if not pending or pending['action'].get('kind')!='commit':
+                c.update(gem_target={},gem_seek='',gem_material_last=None)
+                pending=None
+                self.journal.event('resume','마지막 보석 방식으로 변경 · 목록 재탐색')
         if (self.planner.mode == 'gem_awaken' and pending
                 and pending['action'].get('name') == '각성 재료 보석 선택'
                 and pending['action'].get('kind') != 'commit'

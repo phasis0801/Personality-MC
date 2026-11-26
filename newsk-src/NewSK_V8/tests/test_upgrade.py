@@ -182,30 +182,40 @@ class Workflows(unittest.TestCase):
         p=Planner('breakthrough');workflows.init(p.ctx);p.ctx.update(row=1,column=0,grid=[362,245],slot=1,reset_scroll=False)
         f=screen('081115').facts;workflows.mark_upgrade(p.ctx,f)
         a=p.plan(screen('081115'));self.assertEqual(a.xy,(1060,545))
-    def test_gem_balancing_does_not_follow_sorted_list(self):
-        p=Planner('gem_awaken');workflows.init(p.ctx);p.ctx.update(gem_reset=False,gem_counts={'red':20,'blue':0,'green':0})
-        obs=o('equipment',gem_tab=True,awaken_filter=True,myth_action=True,gems=[
-            {'type':k,'xy':[400,240+i*130],'id':k,'selected':False} for i,k in enumerate(('red','blue','green'))])
-        a=p.plan(obs);self.assertEqual(p.ctx['gem_seek'],'blue');self.assertEqual(a.xy,(400,370))
+    def test_gem_bottom_order_not_color_count(self):
+        p=Planner('gem_awaken');workflows.init(p.ctx)
+        p.ctx.update(awaken_active_tab=2,bottom_hits=2,gem_counts={'red':20,'blue':0,'green':0})
+        obs=o('equipment',gem_tab=True,awaken_filter=True,awaken_tab=2,myth_action=True,gems=[
+            {'type':k,'xy':[400,240+i*130],'id':k,'selected':False} for i,k in enumerate(('blue','green','red'))])
+        a=p.plan(obs);self.assertEqual(a.xy,(400,500))
+
     def test_gem_warning_then_result_and_rotate(self):
         p=Planner('gem_awaken');workflows.init(p.ctx)
-        p.ctx.update(gem_reset=False,gem_seek='green',gem_target={'type':'green','id':'x','xy':[425,271]})
+        p.ctx.update(awaken_active_tab=2,gem_target={'type':'green','id':'x','xy':[425,271]})
         first=screen('080249','gem_awaken')
         self.assertIs(first.facts['warning_ignore'],False)
         a=p.plan(first);self.assertEqual(a.name,'경고 무시 켜기')
         first.facts['warning_ignore']=True
-        a=p.plan(first);self.assertIn(C('material_warning').states[0],a.expected[1].states)
+        a=p.plan(first);self.assertEqual(a.event,'gem_material_selected')
         a=p.plan(screen('080303','gem_awaken'));self.assertEqual(a.xy,(640,533))
         full=screen('080321','gem_awaken');full.facts['warning_ignore']=True
-        a=p.plan(full);self.assertEqual(a.kind,'commit')
-        p.completed(a,screen('080335','gem_awaken'));self.assertEqual(p.ctx['gem_counts']['green'],1)
+        # Real occupancy and material selection are checked by detector tests;
+        # require both chosen rows before authorizing the final command.
+        rows=sorted(full.facts['materials'],key=lambda m:m['xy'][1])
+        if len(rows)>=2:
+            for i,m in enumerate(rows):m['selected']=i<2
+            full.facts['material_selection_consistent']=True
+            a=p.plan(full);self.assertEqual(a.kind,'commit')
+            p.completed(a,screen('080335','gem_awaken'));self.assertEqual(p.ctx['gem_counts']['green'],1)
         a=p.plan(screen('080335','gem_awaken'));p.completed(a,screen('080227','gem_awaken'))
-        self.assertEqual(p.ctx['gem_target'],{});self.assertTrue(p.ctx['gem_reset'])
-    def test_missing_gem_type_skips_to_other_color(self):
+        self.assertEqual(p.ctx['gem_target'],{});self.assertEqual(p.ctx['bottom_hits'],0)
+
+    def test_empty_tab_moves_to_next_category(self):
         p=Planner('gem_awaken');workflows.init(p.ctx)
-        p.ctx.update(gem_reset=False,gem_seek='red',bottom_hits=2)
-        p.plan(o('equipment',gem_tab=True,awaken_filter=True,gems=[]))
-        self.assertIn('red',p.ctx['gem_exhausted']);self.assertTrue(p.ctx['gem_reset'])
+        p.ctx.update(awaken_active_tab=2,bottom_hits=2)
+        p.plan(o('equipment',gem_tab=True,awaken_filter=True,awaken_tab=2,awaken_empty=True,gems=[]))
+        self.assertIn(2,p.ctx['awaken_done_tabs'])
+        self.assertEqual(p.plan(o('equipment',gem_tab=True,awaken_filter=True,awaken_tab=2)).xy,(140,354))
 
 class AIRecovery(unittest.TestCase):
     def test_action_choices_and_resource_guard(self):

@@ -1,0 +1,2 @@
+NewSK V8.1.19
+Mode 10: follow the game's displayed ordering, scroll to confirmed bottom, choose last card (last row, rightmost when present), open awakening, warning-ignore, select material rows 1 and 2 once and verify both. Repeat bottom scan after result. Traverse explicit category tabs; exclude All and Dark Knights. Preserve unresolved final commits and prior confirmed counters. No live emulator validation.

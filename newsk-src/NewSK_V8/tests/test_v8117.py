@@ -39,11 +39,11 @@ class WarningIgnoreTests(unittest.TestCase):
         image[103:122,1081:1100]=(100,100,100)
         self.assertIsNone(gem_warning_ignore(image))
 
-    def test_balance_stays_unchanged(self):
-        self.p.ctx.update(gem_seek='',gem_target={},gem_counts={'red':4,'blue':1,'green':3})
-        o=Observation('equipment',dict(gem_tab=True,awaken_filter=True,gems=[
-            dict(type='red',id='r',xy=[425,271],selected=False),
-            dict(type='blue',id='b',xy=[812,271],selected=False)]))
+    def test_bottom_selection_overrides_old_color_counts(self):
+        self.p.ctx.update(awaken_active_tab=2,bottom_hits=2,gem_target={},gem_counts={'red':4,'blue':1,'green':3})
+        o=Observation('equipment',dict(gem_tab=True,awaken_filter=True,awaken_tab=2,gems=[
+            dict(type='blue',id='b',xy=[425,271],selected=False),
+            dict(type='red',id='r',xy=[812,271],selected=False)]))
         self.assertEqual(self.p.plan(o).xy,(812,271))
 
 

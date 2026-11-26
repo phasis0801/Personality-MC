@@ -1,7 +1,7 @@
 """Account collection traversal and upgrade workflows, checkpointed at each action."""
 from .types import A,C,Wait,Action
 from .vision_core import REGISTER_ROWS,REGISTER_COLS,REG_RIGHT
-from .advanced_vision import GEM_COLS
+from .advanced_vision import GEM_COLS, AWAKEN_TAB_Y
 
 
 def tap(name,x,y,o,*expected,**kw):return A(name,x,y-32,o,*expected,**kw)
@@ -253,6 +253,24 @@ def awaken_scroll(o,event,rewind=False):
                    'before':o.facts.get('list_token',''),'awaken_scroll_v816':True})
 
 
+AWAKEN_TABS=(2,3,4,5,6,7)
+AWAKEN_NAMES=('전체','다크나이츠','구사황','사황','보스전','세븐나이츠','일반','이벤트')
+
+
+def reset_awaken_bottom(c):
+    c.update(gem_reset=False,bottom_hits=0,scroll_count=0,
+             awaken_scroll_history=[],awaken_forward_cycle=False,
+             awaken_rewind_cycle=False,awaken_partial_scan=False)
+
+
+def next_awaken_tab(c):
+    tab=c.get('awaken_active_tab')
+    done=c.setdefault('awaken_done_tabs',[])
+    if tab in AWAKEN_TABS and tab not in done:done.append(tab)
+    c.update(awaken_active_tab=None,gem_target={},gem_material_last=None)
+    reset_awaken_bottom(c)
+
+
 def gem_awakening(p,o):
     c,f,s=p.ctx,o.facts,o.state;init(c)
     if s=='material_warning':return tap('잠긴 보석 재료 안내 닫기',640,565,o,C('gem_awakening'))
@@ -277,23 +295,28 @@ def gem_awakening(p,o):
         if f.get('material_selection_consistent') is False or len(selected)>count:
             return Wait('재료 선택 테두리와 슬롯 상태 불일치 · 화면 재확인',protected=True)
         if count==2:
+            top_two=sorted(rows,key=lambda m:m['xy'][1])[:2]
+            if len(top_two)!=2 or len(selected)!=2 or not all(m['selected'] for m in top_two):
+                return Wait('재료 1·2번 두 슬롯 확인 필요 · 각성 시작 보류',protected=True)
             return tap('보석 신화각성 시작',460,690,o,C('gem_awaken_result'),kind='commit',delay=.2,
                        timeout=30,event='gem_awakened',confirmations=2)
         last=c.get('gem_material_last')
+        top_two=sorted(rows,key=lambda m:m['xy'][1])[:2]
+        if len(top_two)<2:
+            return Wait('재료 목록 1·2번 확인 불가 · 화면 확인 필요',protected=True)
+        if count==1 and (len(selected)!=1 or selected[0] not in [m['xy'] for m in top_two]):
+            return Wait('재료 1·2번 선택 상태 불일치 · 같은 보석 재클릭 금지',protected=True)
         if count==1 and last and last not in selected:
             return Wait('직전 재료 선택 테두리 재확인 · 같은 보석 재클릭 금지',protected=True)
-        choices=[m for m in rows if not m['selected'] and m['xy']!=last]
-        if choices and not c.get('material_bottom'):
+        choices=[m for m in top_two if not m['selected'] and m['xy']!=last]
+        if choices:
             xy=choices[0]['xy']
             action=A('각성 재료 보석 선택',*xy,o,C(s,material_count=count+1),C('material_warning'),
                      timeout=5,max_attempts=1,confirmations=2,event='gem_material_selected',
                      data={'material_xy':xy})
             action.source=C(s,warning_ignore=True,material_count=count)
             return action
-        if c.get('material_bottom'):
-            c['gem_skip'].append(c['gem_target']['id']);c['gem_target']={}
-            return tap('재료 부족 보석 건너뛰기',40,72,o,C('equipment'))
-        return awaken_scroll(o,'material_scroll')
+        return Wait('재료 1·2번 확인 대기',protected=True)
     if s=='home':return tap('영웅 관리',55,675,o,C('hero'))
     if s=='hero':return tap('장비 관리',740,694,o,C('equipment'))
     if s=='account':return tap('장비 관리',1150,139,o,C('equipment'))
@@ -309,51 +332,46 @@ def gem_awakening(p,o):
                      event='filter_open',timeout=3,max_attempts=1)
         action.source = C('equipment',gem_tab=True,awaken_filter=False,filter_menu=False)
         return action
-    if not c.get('gem_seek'):
-        kinds=('red','blue','green');available=[k for k in kinds if k not in c['gem_exhausted']]
-        if not available:return Wait('각성 가능한 보석 검사 완료',completed=True)
-        order=kinds[c['gem_turn']%3:]+kinds[:c['gem_turn']%3]
-        c['gem_seek']=min(available,key=lambda k:(c['gem_counts'][k],order.index(k)))
-    target=c.get('gem_target')
-    if target:
-        visible=next((g for g in f.get('gems',[]) if g['id']==target['id']),None)
-        if not visible:
-            # Selection border changes the image hash; identify same location/type too.
-            visible=next((g for g in f.get('gems',[]) if g['xy']==target['xy'] and g['type']==target['type']),None)
-        if not visible:c['gem_target']={};return Wait('각성 목록 갱신 확인')
-        if not visible['selected']:
-            return A('균등 각성 대상 보석 선택',*visible['xy'],o,C('equipment',selected_gem=visible['xy']),event='gem_selected',delay=.12,timeout=2,max_attempts=2,on_timeout='gem_selection_failed')
-        if f.get('myth_action'):
-            c.update(material_bottom=False,material_stalls=0,material_scroll_count=0,
-                     material_scroll_hits=0,material_scroll_history=[],gem_material_last=None)
-            return tap('보석 신화각성 열기',335,688,o,C('gem_awakening'))
-        c['gem_skip'].append(target['id']);c['gem_target']={};return Wait('신화각성 불가 보석 건너뛰기')
-    choices=[g for g in f.get('gems',[]) if g['type']==c['gem_seek'] and g['id'] not in c['gem_skip']]
-    if choices:
-        # A visible target of the currently least-awakened color needs no rewind.
-        c['gem_target']=choices[0];return gem_awakening(p,o)
-    if c.get('gem_reset'):
-        if c['bottom_hits']>=2 or c.get('awaken_rewind_cycle') or c['scroll_count']>=12:
-            # If rewind did not converge, scan the current page forward but do not
-            # claim a missing color has been exhausted without covering its prefix.
-            incomplete=c['bottom_hits']<2
-            c.update(gem_reset=False,bottom_hits=0,scroll_count=0,
-                     awaken_partial_scan=incomplete,awaken_rewind_cycle=False,
-                     awaken_scroll_history=[])
-        else:
-            return awaken_scroll(o,'gem_reset_scroll',rewind=True)
-    if c['bottom_hits']>=2:
-        if c.get('awaken_partial_scan'):
-            c['scan_error']=True
-            return Wait('각성 목록 상단 미확인 · 목록 처음으로 직접 이동 후 진행 초기화',protected=True)
-        c['gem_exhausted'].append(c['gem_seek'])
-        c.update(gem_seek='',gem_reset=True,bottom_hits=0,scroll_count=0,
-                 awaken_partial_scan=False,awaken_scroll_history=[])
-        return Wait('해당 종류 재료 소진: 다음 색상 확인')
-    if c['scroll_count']>=120 or c.get('awaken_forward_cycle'):
-        c['scan_error']=True
-        return Wait('각성 목록 이동 정체 · 화면 확인 필요',protected=True)
-    return awaken_scroll(o,'gem_scroll')
+    tab=f.get('awaken_tab',-1)
+    if tab not in range(8):
+        return Wait('보석 분류 탭 확인 중',protected=True)
+    available=[i for i in AWAKEN_TABS if i not in c.get('awaken_done_tabs',[])]
+    if not available:
+        return Wait('다크나이츠 제외 · 보석 분류 순회 완료',completed=True)
+    active=c.get('awaken_active_tab')
+    if active not in available:
+        active=tab if tab in available else available[0]
+        c['awaken_active_tab']=active
+        c['gem_target']={}
+        reset_awaken_bottom(c)
+    if tab!=active:
+        return A('보석 분류 이동: '+AWAKEN_NAMES[active],140,AWAKEN_TAB_Y[active],o,
+                 C('equipment',gem_tab=True,awaken_tab=active),event='awaken_tab_changed',
+                 timeout=4,max_attempts=1)
+    if c.get('awaken_forward_cycle') or c['scroll_count']>=160:
+        return Wait('각성 목록 하단 이동 정체 · 화면 확인 필요',protected=True)
+    if c['bottom_hits']<2:
+        c['gem_target']={}
+        return awaken_scroll(o,'gem_scroll')
+    cards=f.get('gems',[])
+    if not cards:
+        if f.get('awaken_empty') is True:
+            next_awaken_tab(c)
+            return Wait('해당 분류 각성 보석 없음 · 다음 분류')
+        return Wait('목록 마지막 보석 인식 실패 · 화면 확인 필요',protected=True)
+    # Row-major ordering: last row, then rightmost card in that row.
+    lowest=max(g['xy'][1] for g in cards)
+    visible=max((g for g in cards if lowest-g['xy'][1]<=10),key=lambda g:g['xy'][0])
+    c['gem_target']={**visible,'tab':active,'bottom_rule_v819':True}
+    if not visible['selected']:
+        return A('목록 마지막 보석 선택',*visible['xy'],o,
+                 C('equipment',gem_tab=True,awaken_tab=active,selected_gem=visible['xy']),
+                 event='gem_selected',timeout=4,max_attempts=1,on_timeout='gem_selection_failed')
+    if f.get('myth_action'):
+        c.update(material_bottom=False,material_stalls=0,material_scroll_count=0,
+                 material_scroll_hits=0,material_scroll_history=[],gem_material_last=None)
+        return tap('보석 신화각성 열기',335,688,o,C('gem_awakening'))
+    return Wait('마지막 보석 신화각성 버튼 비활성 · 화면 확인 필요',protected=True)
 
 
 def same_gem_page(before, after):
@@ -381,6 +399,10 @@ def same_gem_page(before, after):
 def completed(p,a,o):
     c=p.ctx;init(c);e=a.event
     if e=='reset_page':c.update(page=0,page_seen=[],bottom_hits=0,scroll_count=0,reset_scroll=p.mode!='gem_register')
+    if p.mode=='gem_awaken' and e=='awaken_tab_changed':
+        reset_awaken_bottom(c)
+        c['gem_target']={}
+        return
     if p.mode=='gem_awaken' and e=='gem_material_selected':
         if o.state=='gem_awakening':
             c['gem_material_last']=list(a.xy)
@@ -429,6 +451,5 @@ def completed(p,a,o):
         if t in c['gem_counts']:c['gem_counts'][t]+=1
         c['gem_turn']=(c['gem_turn']+1)%3
     elif e=='gem_awaken_return':
-        c.update(gem_target={},gem_seek='',gem_reset=True,bottom_hits=0,scroll_count=0,
-                 awaken_partial_scan=False,awaken_rewind_cycle=False,awaken_forward_cycle=False,
-                 awaken_scroll_history=[])
+        c.update(gem_target={},gem_seek='',gem_material_last=None)
+        reset_awaken_bottom(c)
