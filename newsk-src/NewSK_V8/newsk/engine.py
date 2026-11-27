@@ -2,7 +2,7 @@
 import json
 import time
 
-from .types import Action, Wait, A, C
+from .types import Action, Wait, A, C, REPEAT_UI_DELAY
 from .transport import TransportUnavailable
 from .vision import UNKNOWN_STATES, frame_distance
 
@@ -44,6 +44,8 @@ class Engine:
     def _action_delay(self, action):
         if action.kind == 'commit' or action.data.get('server_response'):
             return .7
+        if action.event == 'repeat_opened':
+            return REPEAT_UI_DELAY
         return .25 if self.planner.mode == 'gem_register' else .5
 
     def _single_accessory_selection(self, action):
@@ -570,6 +572,9 @@ class Engine:
             self._matches = self._matches + 1 if matched else 0
             if self._matches >= action.confirmations:
                 self._finish(action, obs)
+                # Reuse the positively recognized dialog on the next iteration.
+                if action.event == 'repeat_opened' and obs.state in ('purchase_repeat','purchase_first'):
+                    return 0
                 return 0 if self.planner.mode == 'soul' else .02
             # Old saved V8.1.2 repeat actions also ignore volatile result hashes.
             source = obs.local and (obs.state == 'summon_result' if action.event == 'repeat_opened' else action.source.matches(obs))
@@ -614,6 +619,8 @@ class Engine:
                 self._save(force=True)
                 return .02
             if elapsed < action.timeout:
+                if action.event == 'repeat_opened':
+                    return REPEAT_UI_DELAY
                 return .08 if self.planner.mode == 'gem_register' else .12
             if action.event=='strength_five_off':
                 return self._pause('5성 재료 체크 해제 미확인 · 중복 클릭 금지 · 화면 확인 후 F6',obs)

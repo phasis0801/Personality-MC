@@ -1,0 +1,2 @@
+NewSK V8.1.28
+All six summoning modes: repeat dialog local transition pacing 0.05s instead of 0.5s, poll every 0.05s until recognized, then immediately schedule purchase. Purchase/first purchase retain 0.7s server wait, durable commit and result verification. No blind burst, no changes to other input pacing. Live emulator speed not verified.

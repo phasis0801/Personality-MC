@@ -76,7 +76,7 @@ class App:
         self.device = tk.StringVar(value=self.settings['device'])
         self.ai_enabled = tk.BooleanVar(value=self.settings['ai_enabled'])
         self.fast_summon = tk.BooleanVar(value=False)
-        ttk.Label(task,text='버튼 대기: 일반 0.5초 / 서버 0.7초 / 보석 등록 일반 0.25초').grid(row=7,column=0,columnspan=2,sticky='w',pady=6)
+        ttk.Label(task,text='버튼 대기: 일반 0.5초 / 서버 0.7초 / 보석 등록 0.25초 / 한번 더 0.05초').grid(row=7,column=0,columnspan=2,sticky='w',pady=6)
         self.ai_recovery = tk.BooleanVar(value=self.settings['ai_recovery'])
         self.ai_retry = tk.BooleanVar(value=self.settings['ai_auto_retry_notice'])
         self.model = tk.StringVar(value=self.settings['ai_model'])

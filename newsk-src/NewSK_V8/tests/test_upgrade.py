@@ -108,7 +108,9 @@ class Workflows(unittest.TestCase):
         for mode in ('hero','soul','exclusive','accessory','gear','gem'):
             p=Planner(mode,fast=True);a=p.plan(o('summon_result'))
             self.assertEqual(a.kind,'navigation');self.assertNotIn('gesture',a.data)
-            self.assertEqual(a.delay,.5)
+            self.assertEqual(a.delay,.05)
+            b=p.plan(o('purchase_repeat'))
+            self.assertEqual(b.delay,.7);self.assertEqual(b.kind,'commit')
     def test_equipment_register_enables_grouped_view(self):
         p=Planner('register');a=p.plan(o('account',equipment_tab=True,grouped=False))
         self.assertEqual(a.xy,(750,107));self.assertTrue(a.expected[0].facts['grouped'])

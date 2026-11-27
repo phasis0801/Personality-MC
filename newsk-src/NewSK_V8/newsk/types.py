@@ -81,8 +81,12 @@ def C(*states, **facts):
     return Condition(tuple(states), facts)
 
 
+REPEAT_UI_DELAY = .05
+
+
 def A(name, x, y, obs, *expected, **kwargs):
-    # A shared input pacing policy applies to every mode, including soul summons.
-    kwargs['delay'] = .7 if kwargs.get('kind') == 'commit' or kwargs.get('data',{}).get('server_response') else .5
+    # The repeat button opens a local dialog; only a purchase needs server pacing.
+    kwargs['delay'] = (.7 if kwargs.get('kind') == 'commit' or kwargs.get('data',{}).get('server_response')
+                       else REPEAT_UI_DELAY if kwargs.get('event') == 'repeat_opened' else .5)
     # All V8 action positions are Android coordinates, without the emulator header.
     return Action(name, (x, y), C(obs.state, **dict(obs.facts)), tuple(expected), **kwargs)
