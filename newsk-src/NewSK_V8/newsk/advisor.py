@@ -116,6 +116,7 @@ class Advisor:
         self.last_block_reason = ''
         self.fallback_model = None
         self.fallback_until = 0
+        self.fallback_attempted = False
 
     def _blocked(self, reason):
         if self.last_block_reason != reason:
@@ -190,7 +191,9 @@ class Advisor:
                 return self._blocked('최소 60초 호출 간격')
             elif same:
                 return self._blocked('동일 화면 재호출 제한')
-            if not same: self.retry_count = 0
+            if not same:
+                self.retry_count = 0
+                self.fallback_attempted = False
             self.retry_at = None
             self.busy = True
             self.last_call = now
@@ -209,7 +212,7 @@ class Advisor:
                 except urllib.error.HTTPError as first:
                     # One fallback per diagnosis, only for explicit 503 from
                     # the preferred model. No provider/key switch or 429 bypass.
-                    if first.code != 503 or active != self.model:
+                    if first.code != 503 or active != self.model or self.fallback_attempted:
                         raise
                     alternative = next((m for m in FALLBACK_MODELS[self.provider] if m != active), None)
                     with self.lock:
@@ -218,6 +221,7 @@ class Advisor:
                             self.calls.popleft()
                         allowed = bool(alternative and len(self.calls) < self.max_per_hour)
                         if allowed:
+                            self.fallback_attempted = True
                             self.calls.append(now)
                             self.last_call = now
                     if not allowed:
@@ -236,6 +240,7 @@ class Advisor:
                 with self.lock:
                     self.result = result, image
                     self.retry_count = 0
+                    self.fallback_attempted = False
                     self.retry_at = None
             except urllib.error.HTTPError as e:
                 if e.code in (500, 502, 503, 504):

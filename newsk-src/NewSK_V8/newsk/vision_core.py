@@ -57,6 +57,18 @@ def shop_tab_active(img,tab):
   vals.append(float(np.mean((b>r+45)&(b>125)&(g>65))))
  return vals[tab]>.8 and all(v<.2 for i,v in enumerate(vals) if i!=tab)
 
+def strength_five_material(img):
+ # Android 1280x720: 5-star material lamp, not the target grade dropdown.
+ # Require the visible adjacent grade label; inspect only the lamp interior.
+ label=img[489:520,727:774]
+ if label.shape[:2]!=(31,47) or float(np.mean(np.min(label,axis=2)>145))<.035:
+  return None
+ p=img[498:511,696:709].astype(np.int16)
+ b,g,r=cv2.split(p)
+ if float(np.mean((b>125)&(g>90)&(b>r+30)))>.45:return True
+ if float(p.mean())<45 and float(np.mean((b>125)&(g>90)))<.10:return False
+ return None
+
 def strength_status(img):
  if seen(img,'strength_shortage'): return 'shortage'
  if not seen(img,'strength') or not seen(img,'four_star'): return 'unknown'

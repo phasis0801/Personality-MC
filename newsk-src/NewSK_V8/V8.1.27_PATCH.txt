@@ -1,0 +1,4 @@
+NewSK V8.1.27
+- Hero strengthening: when target grade is 4 stars, verify the right-side 5-star material lamp; disable it once if enabled and confirm OFF twice before opening the final strengthening confirmation. Other material toggles remain untouched. Old uncommitted confirmation is rechecked on upgrade. Already submitted transactions remain protected.
+- Fix V8.1.26 regression: only one alternate model request per same-screen failed diagnosis series; retain original backoff schedule and account for the one extra request in the hourly budget. V8.1.26 scroll probe and model fallback remain included.
+- Real OFF lamp fixture and simulated ON lamp tests added; live emulator and real API not verified.

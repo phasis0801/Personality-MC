@@ -27,7 +27,7 @@ class Regression8110(unittest.TestCase):
 
     def test_warning_pauses_without_approval(self):
         h=self.harness('hero');h.p.ctx['phase']='strength'
-        h.step('strength',status='ready',four_star=True)
+        h.step('strength',status='ready',four_star=True,five_star_material=False)
         self.assertEqual(h.transport.taps,[(1040,646)])
         h.step('strength_high_grade_warning')
         self.assertTrue(h.stop.is_set());self.assertIsNone(h.e.pending)

@@ -108,6 +108,8 @@ class Detector:
             facts['five_star_filter'] = has('five_star_filter')
             facts['grade_selector'] = facts['five_star_filter'] or av.has(img,'strength_grade_three') or av.has(img,'strength_grade_six')
             facts['four_star'] = has('four_star') and not facts['five_star_filter']
+            if facts['four_star']:
+                facts['five_star_material'] = v.strength_five_material(img)
             if not facts['four_star']:
                 option = v.strength_grade_option(img)
                 if option:

@@ -22,8 +22,8 @@ class PlannerTests(unittest.TestCase):
         p=Planner('hero')
         a=p.plan(O('hero_overflow'))
         for o in [O('summon_result'),O('shop'),O('home'),O('hero'),O('multi'),O('fusion',empty=True),
-                  O('strength',status='empty',four_star=True),O('strength',status='ready',four_star=True),
-                  O('strength_confirm'),O('strength_result'),O('strength',status='no_material',four_star=True),
+                  O('strength',status='empty',four_star=True),O('strength',status='ready',four_star=True,five_star_material=False),
+                  O('strength_confirm'),O('strength_result'),O('strength',status='no_material',four_star=True,five_star_material=False),
                   O('fusion',empty=False),O('fusion_confirm'),O('fusion_open_all'),O('fusion_result'),
                   O('hero'),O('home'),O('shop',tab=0,offer_hero=True),O('purchase_first'),O('summon_result')]:
             a=finish(p,a,o)

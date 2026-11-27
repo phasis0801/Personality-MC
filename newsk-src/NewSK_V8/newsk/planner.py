@@ -204,6 +204,15 @@ class Planner:
                               C('strength', grade_menu=True), timeout=2, max_attempts=2)
                 return Wait('4성 강화 대상 화면을 확인하는 중', protected=True)
             status = f.get('status')
+            five = f.get('five_star_material')
+            if five is True:
+                action = A('4성 강화: 5성 재료 체크 해제',702,504,obs,
+                           C('strength',four_star=True,five_star_material=False),
+                           event='strength_five_off',timeout=4,max_attempts=1,confirmations=2)
+                action.source=C('strength',four_star=True,five_star_material=True)
+                return action
+            if status in ('ready','no_material') and five is not False:
+                return Wait('4성 강화 5성 재료 체크 해제 상태 확인 중',protected=True)
             if status == 'empty':
                 action = at('강화 모두 등록', 343, 183, obs,
                             C('strength', status='ready'), C('strength', status='no_material'), C('strength_shortage'),
@@ -214,8 +223,10 @@ class Planner:
                 self.ctx['phase'] = 'fusion'
                 return at('강화 재료 소진 → 합성 탭', 360, 125, obs, C('fusion'), delay=.02)
             if status == 'ready':
-                return at('강화 확인창 열기', 1040, 678, obs, C('strength_confirm', 'strength_shortage'),
-                          delay=.02, event='arm_strength')
+                action = at('강화 확인창 열기', 1040, 678, obs, C('strength_confirm', 'strength_shortage'),
+                            delay=.02, event='arm_strength')
+                action.source=C('strength',four_star=True,status='ready',five_star_material=False)
+                return action
             return Wait('강화 대상 선택 갱신 대기')
         if s == 'fusion':
             if phase == 'strength':

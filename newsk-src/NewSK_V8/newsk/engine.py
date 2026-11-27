@@ -190,6 +190,16 @@ class Engine:
                         c.update(reset_scroll=False,bottom_hits=0,scroll_count=0)
                         self.journal.event('resume','이전 보석 스크롤 명령 폐기 · 현재 화면부터 검사')
                         self._save(force=True)
+        if self.planner.mode=='hero' and not self.planner.ctx.get('strength_five_v8127'):
+            c=self.planner.ctx
+            c['strength_five_v8127']=True
+            # Do not approve a confirmation opened before the new material guard.
+            # Already-sent irreversible strengthening commands stay pending.
+            if not pending or pending['action'].get('kind')!='commit':
+                if c.get('armed')=='strength':c['armed']=''
+                if pending and pending['action'].get('event')=='arm_strength':
+                    pending=None
+                    self.journal.event('resume','이전 강화 확인 명령 폐기 · 5성 재료 체크 재검사')
         if pending:
             restored=Action.read(pending['action'])
             restored.delay=self._action_delay(restored)
@@ -605,6 +615,8 @@ class Engine:
                 return .02
             if elapsed < action.timeout:
                 return .08 if self.planner.mode == 'gem_register' else .12
+            if action.event=='strength_five_off':
+                return self._pause('5성 재료 체크 해제 미확인 · 중복 클릭 금지 · 화면 확인 후 F6',obs)
             if action.event=='gem_material_selected':
                 # Selection is a toggle. Never resend an uncertain toggle.
                 return self._pause('재료 선택 결과 미확인 · 동일 보석 재클릭 금지 · 슬롯 확인 후 F6',obs)

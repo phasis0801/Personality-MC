@@ -52,4 +52,5 @@ class NewCases(unittest.TestCase):
         self.assertTrue(request())
         for wait in (2,4,8):
             self.assertFalse(request());now[0]+=wait;self.assertTrue(request())
-        now[0]+=100;self.assertFalse(request());self.assertEqual(len(a.calls),4)
+        # Four primary attempts plus exactly one alternate model request, not one per retry.
+        now[0]+=100;self.assertFalse(request());self.assertEqual(len(a.calls),5)
