@@ -73,5 +73,5 @@ class GemSpeedTests(unittest.TestCase):
         h.step('registration_confirm',40);self.assertEqual(len(h.transport.taps),1)
 
     def test_non_gem_pacing_unchanged(self):
-        h=base.EngineTests();h.setUp();h.step('summon_result');self.assertEqual(h.e.pending['action']['delay'],.5)
-        h.step('purchase_repeat');h.step('purchase_repeat');self.assertEqual(h.e.pending['action']['delay'],.7)
+        h=base.EngineTests();h.setUp();h.step('summon_result');self.assertEqual(h.e.pending['action']['delay'],.05)
+        h.step('purchase_repeat');h.step('purchase_repeat');self.assertEqual(h.e.pending['action']['delay'],.05)

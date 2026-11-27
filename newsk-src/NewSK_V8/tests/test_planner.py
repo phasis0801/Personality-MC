@@ -62,10 +62,10 @@ class PlannerTests(unittest.TestCase):
     def test_summon_fixed_coordinates_and_delays(self):
         for mode in ('hero','soul','exclusive','accessory','gear','gem'):
             p=Planner(mode);a=p.plan(O('summon_result'))
-            self.assertEqual(a.xy,(150,672));self.assertEqual(a.delay,.5)
+            self.assertEqual(a.xy,(150,672));self.assertEqual(a.delay,.05)
             a=finish(p,a,O('purchase_repeat'))
             self.assertEqual(a.xy,(760,621));self.assertEqual(a.kind,'commit')
-            self.assertEqual(a.delay,.7)
+            self.assertEqual(a.delay,.05)
             a=finish(p,a,O('summon_result'));self.assertEqual(a.xy,(150,672))
 
     def test_soul_does_not_buy_general_shop_offer(self):

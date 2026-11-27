@@ -70,13 +70,17 @@ class App:
         self.gem_box = ttk.Combobox(options, textvariable=self.gem, values=(5, 6), width=3, state='readonly')
         self.gem_box.pack(side='left', padx=5)
         ttk.Label(options, text='성 이하').pack(side='left')
+        self.summon_price = tk.StringVar(value=str(self.settings.get('summon_price',200)))
+        ttk.Label(options,text='   소환 1회 루비').pack(side='left')
+        self.summon_price_box=ttk.Entry(options,textvariable=self.summon_price,width=7)
+        self.summon_price_box.pack(side='left',padx=4)
         ttk.Label(task, text='선택한 기능의 판매·강화·합성·등록은 항상 허용됩니다.').grid(row=8, column=0, columnspan=2, sticky='w', pady=(10, 0))
         ttk.Label(task, wraplength=610, text='판매 화면에서 시작하면 이미 선택된 같은 종류의 장비를 그대로 판매합니다.').grid(row=9, column=0, columnspan=2, sticky='w', pady=(5, 0))
         self.adb_path = tk.StringVar(value=self.settings['adb_path'])
         self.device = tk.StringVar(value=self.settings['device'])
         self.ai_enabled = tk.BooleanVar(value=self.settings['ai_enabled'])
         self.fast_summon = tk.BooleanVar(value=False)
-        ttk.Label(task,text='버튼 대기: 일반 0.5초 / 서버 0.7초 / 보석 등록 0.25초 / 한번 더 0.05초').grid(row=7,column=0,columnspan=2,sticky='w',pady=6)
+        ttk.Label(task,text='버튼 대기: 소환·SKIP 0.05초 후 결과 확인 / 일반 0.5초 / 기타 서버 0.7초').grid(row=7,column=0,columnspan=2,sticky='w',pady=6)
         self.ai_recovery = tk.BooleanVar(value=self.settings['ai_recovery'])
         self.ai_retry = tk.BooleanVar(value=self.settings['ai_auto_retry_notice'])
         self.model = tk.StringVar(value=self.settings['ai_model'])
@@ -140,6 +144,8 @@ class App:
         self.status.pack(anchor='w', fill='x', pady=(0, 8))
         self.detail = ttk.Label(wrap, text='키 없이도 11개 기능 사용 가능', wraplength=660)
         self.detail.pack(anchor='w')
+        self.summon_detail=ttk.Label(wrap,text='소환 통계 · 실행 시 집계',wraplength=700)
+        self.summon_detail.pack(anchor='w',fill='x',pady=(3,0))
         logs = ttk.Frame(wrap)
         logs.pack(fill='both', expand=True, pady=8)
         self.logbox = tk.Text(logs, height=12, wrap='word', font=(family, 9), state='disabled')
@@ -216,6 +222,12 @@ class App:
                       ai_enabled=self.ai_enabled.get(), ai_auto_retry_notice=self.ai_retry.get(),
                       ai_recovery=self.ai_recovery.get(), fast_summon=self.fast_summon.get(),
                       ai_provider=self.provider.get(), ai_model=self.model.get().strip(), ai_max_per_hour=self.ai_limit.get())
+        try:
+            values['summon_price']=int(self.summon_price.get())
+        except ValueError:
+            raise ValueError('소환 1회 루비는 0 이상의 정수로 입력하세요.')
+        if not 0<=values['summon_price']<=1000000000:
+            raise ValueError('소환 1회 루비는 0~10억 사이로 입력하세요.')
         if values['gear_limit'] not in (5, 6) or values['gem_limit'] not in (5, 6):
             raise ValueError('판매 등급을 5 또는 6으로 선택하세요.')
         if not 1 <= values['ai_max_per_hour'] <= 60:
@@ -331,7 +343,8 @@ class App:
                                       cfg['ai_auto_retry_notice'], lambda text: journal.event('ai', text),
                                       provider=cfg['ai_provider'], recovery=cfg['ai_recovery'])
                     engine = Engine(planner, adb, Detector(), checkpoint, journal, self.stop,
-                                    lambda text: self.post('status', text), advisor)
+                                    lambda text: self.post('status', text), advisor,
+                                    summon_price=cfg['summon_price'])
                     engine.restore()
                     self.engine = engine
                     journal.event('ai', f'AI 화면 판단 {"ON" if cfg["ai_enabled"] else "OFF"} · 자동 복구 {"ON" if cfg["ai_recovery"] else "OFF"} · API 키 {"설정됨" if key else "없음"}')
@@ -433,6 +446,14 @@ class App:
             radio.configure(state=state)
         for box in (self.gear_box, self.gem_box, self.provider_box):
             box.configure(state='disabled' if self.busy else 'readonly')
+        self.summon_price_box.configure(state=state)
+        if self.engine and self.engine.planner.mode in ('hero','soul','exclusive','accessory','gear','gem'):
+            stats=self.engine.summon_stats.snapshot()
+            rate='측정 중' if stats['rate'] is None else f"{stats['rate']:.1f}회/분"
+            hourly='측정 중' if stats['hourly'] is None else f"{stats['hourly']:,} 루비/시간"
+            self.summon_detail.configure(text=f"소환 {stats['total']:,}회 · {rate} · 예상 {hourly} · 누적 추정 {stats['spent']:,} 루비")
+        else:
+            self.summon_detail.configure(text='소환 통계 · 소환 작업 실행 시 집계')
         if self.engine:
             c = self.engine.planner.ctx
             self.detail.configure(text=f"기기 {self.device.get()} · 입력 {c.get('inputs', 0)} · 등록 {c.get('registered', 0)} · 소탕 {c.get('sweeps', 0)} · 복구 {self.engine.recoveries} · 미확인 보석 {sum(len(v) for v in c.get('gem_unverified',{}).values())} / 소탕 {c.get('sweeps_unverified', 0)}")

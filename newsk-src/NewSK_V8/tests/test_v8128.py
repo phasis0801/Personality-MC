@@ -18,10 +18,11 @@ class FastRepeatTests(unittest.TestCase):
                 self.assertAlmostEqual(h.step('purchase_repeat',.02),.03)
                 self.assertEqual(h.transport.taps,[(150,672)])
                 self.assertEqual(h.step('purchase_repeat',.04),0)
-                self.assertEqual(h.step('purchase_repeat',0),.7)
+                self.assertEqual(h.step('purchase_repeat',0),.05)
                 self.assertEqual(h.transport.taps,[(150,672),(760,621)])
                 self.assertEqual(h.cp.data['pending']['action']['kind'],'commit')
-                self.assertGreater(h.step('summon_result',.1),0)
+                self.assertEqual(h.step('summon_result',.1),0)
+                self.assertIsNone(h.e.pending)
                 self.assertEqual(len(h.transport.taps),2)
 
     def test_slow_dialog_not_blindly_purchased(self):
@@ -56,5 +57,5 @@ class FastRepeatTests(unittest.TestCase):
 
     def test_first_purchase_and_other_inputs_keep_old_delays(self):
         p=Planner('hero')
-        self.assertEqual(p.plan(Observation('purchase_first')).delay,.7)
+        self.assertEqual(p.plan(Observation('purchase_first')).delay,.05)
         self.assertEqual(Planner('hero').plan(Observation('home')).delay,.5)

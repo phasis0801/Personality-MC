@@ -60,16 +60,16 @@ class NoticeEngine(unittest.TestCase):
         self.transport.tap=slow_tap
         self.step('summon_result')
         self.assertEqual(self.e.pending['_sent'],self.clock())
-        self.clock.advance(.2)
+        self.clock.advance(.02)
         self.transport.obs=Observation('purchase_repeat')
-        self.assertAlmostEqual(self.e.step(),.2)  # sleep is chunked, still no second input
+        self.assertAlmostEqual(self.e.step(),.03)
         self.assertEqual(len(self.transport.taps),1)
-        self.clock.advance(.3);self.e.step();self.assertIsNone(self.e.pending)
+        self.clock.advance(.04);self.e.step();self.assertIsNone(self.e.pending)
     def test_every_summon_uses_separate_clicks_despite_saved_fast_flag(self):
         for mode in ('hero','soul','exclusive','accessory','gear','gem'):
             self.setUp();self.p=Planner(mode,fast=True);self.e=self.make_engine()
-            self.assertEqual(self.step('summon_result'),.5)
+            self.assertEqual(self.step('summon_result'),.05)
             self.assertEqual(self.transport.taps,[(150,672)])
             self.step('purchase_repeat')
-            self.assertEqual(self.step('purchase_repeat'),.7)
+            self.assertEqual(self.step('purchase_repeat'),.05)
             self.assertEqual(self.transport.taps,[(150,672),(760,621)])

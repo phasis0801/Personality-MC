@@ -147,11 +147,12 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(len(self.transport.taps),1)
         self.assertIsNone(self.e.pending)
 
-    def test_soul_uses_half_second_navigation_and_point_seven_purchase(self):
+    def test_soul_uses_fast_dialog_and_adaptive_purchase(self):
         self.p=Planner('soul');self.e=self.make_engine()
-        self.assertEqual(self.step('summon_result'),.5)
+        self.assertEqual(self.step('summon_result'),.05)
         self.assertEqual(self.step('purchase_repeat'),0)
-        self.assertEqual(self.step('purchase_repeat'),.7)
+        self.assertEqual(self.step('purchase_repeat'),.05)
+        self.assertIsNotNone(self.e.pending)
 
     def test_ai_retry_requires_unchanged_unknown_screen_and_no_pending(self):
         import numpy as np

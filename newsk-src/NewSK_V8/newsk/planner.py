@@ -70,7 +70,8 @@ class Planner:
             return guard
         if s == 'summon_skip':
             return at('소환 연출 SKIP', 1232, 81, obs,
-                      C('summon_result', 'hero_overflow', 'hero_inventory_full', 'equipment_full', 'purchase_repeat'), delay=.20)
+                      C('summon_result', 'hero_overflow', 'hero_inventory_full', 'equipment_full', 'purchase_repeat'),
+                      event='summon_skip_clicked', delay=.05)
         if self.mode == 'soul':
             return self.summoning(obs)
         if self.mode == 'hero':

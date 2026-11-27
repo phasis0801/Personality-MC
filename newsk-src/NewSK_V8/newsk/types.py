@@ -82,11 +82,18 @@ def C(*states, **facts):
 
 
 REPEAT_UI_DELAY = .05
+SUMMON_FAST_EVENTS = frozenset(('repeat_opened','first_summon','summon_bought','summon_skip_clicked'))
+SUMMON_PURCHASE_EVENTS = frozenset(('first_summon','summon_bought'))
+
+
+def fast_summon_event(event, data):
+    # Legacy blind burst remains on its old safety timing.
+    return event in SUMMON_FAST_EVENTS and data.get('gesture') != 'burst'
 
 
 def A(name, x, y, obs, *expected, **kwargs):
-    # The repeat button opens a local dialog; only a purchase needs server pacing.
-    kwargs['delay'] = (.7 if kwargs.get('kind') == 'commit' or kwargs.get('data',{}).get('server_response')
-                       else REPEAT_UI_DELAY if kwargs.get('event') == 'repeat_opened' else .5)
+    data=kwargs.get('data',{})
+    kwargs['delay'] = (REPEAT_UI_DELAY if fast_summon_event(kwargs.get('event'),data)
+                       else .7 if kwargs.get('kind') == 'commit' or data.get('server_response') else .5)
     # All V8 action positions are Android coordinates, without the emulator header.
     return Action(name, (x, y), C(obs.state, **dict(obs.facts)), tuple(expected), **kwargs)

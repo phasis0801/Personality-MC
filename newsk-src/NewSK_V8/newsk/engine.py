@@ -1,18 +1,20 @@
 """Persistent observation/action supervisor shared by all eight modes."""
 import json
 import time
+from .summon_stats import SummonStats
 
-from .types import Action, Wait, A, C, REPEAT_UI_DELAY
+from .types import Action, Wait, A, C, REPEAT_UI_DELAY, fast_summon_event, SUMMON_PURCHASE_EVENTS
 from .transport import TransportUnavailable
 from .vision import UNKNOWN_STATES, frame_distance
 
 
 class Engine:
     def __init__(self, planner, transport, detector, checkpoint, journal, stop,
-                 status=lambda *_: None, advisor=None, clock=time.monotonic, wall=time.time):
+                 status=lambda *_: None, advisor=None, clock=time.monotonic, wall=time.time, summon_price=200):
         self.planner, self.transport, self.detector = planner, transport, detector
         self.checkpoint, self.journal, self.stop = checkpoint, journal, stop
         self.status, self.advisor, self.clock, self.wall = status, advisor, clock, wall
+        self.summon_stats = SummonStats(clock, summon_price)
         self.pending = None
         self.last_obs = None
         self.last_state = ''
@@ -42,10 +44,10 @@ class Engine:
         self._entry_stable_since = None
 
     def _action_delay(self, action):
+        if fast_summon_event(action.event,action.data):
+            return REPEAT_UI_DELAY
         if action.kind == 'commit' or action.data.get('server_response'):
             return .7
-        if action.event == 'repeat_opened':
-            return REPEAT_UI_DELAY
         return .25 if self.planner.mode == 'gem_register' else .5
 
     def _single_accessory_selection(self, action):
@@ -272,9 +274,29 @@ class Engine:
         self.pending['sent_wall']=self.wall()
         self._save(force=True)
 
+    def _summon_receipt(self, obs, purchase=False):
+        # A skip animation is not a completed draw. Carry one outstanding
+        # receipt through the skip flow and checkpoint it with the action.
+        c=self.planner.ctx
+        if not obs.local:
+            return
+        if purchase:
+            c['summon_result_due_v8129']=True
+        if not c.get('summon_result_due_v8129'):
+            return
+        if obs.state=='summon_result':
+            c.pop('summon_result_due_v8129',None)
+            self.summon_stats.record()
+        elif obs.state in ('hero_overflow','hero_inventory_full','equipment_full','purchase_first','purchase_repeat','home','shop','hero','equipment'):
+            c.pop('summon_result_due_v8129',None)
+
     def _finish(self, action, obs):
         self.journal.event('verified', action.name, destination=obs.state, facts=obs.facts)
         self.planner.completed(action, obs)
+        if action.event in SUMMON_PURCHASE_EVENTS:
+            self._summon_receipt(obs,purchase=True)
+        elif action.event=='summon_skip_clicked':
+            self._summon_receipt(obs)
         self.pending = None
         self._matches = self._source_frames = 0
         # A sequence of acknowledged navigation inputs is not necessarily progress.
@@ -572,8 +594,9 @@ class Engine:
             self._matches = self._matches + 1 if matched else 0
             if self._matches >= action.confirmations:
                 self._finish(action, obs)
-                # Reuse the positively recognized dialog on the next iteration.
-                if action.event == 'repeat_opened' and obs.state in ('purchase_repeat','purchase_first'):
+                # Reuse the positively recognized local screen immediately;
+                # purchase commits are still never resent while unresolved.
+                if fast_summon_event(action.event,action.data):
                     return 0
                 return 0 if self.planner.mode == 'soul' else .02
             # Old saved V8.1.2 repeat actions also ignore volatile result hashes.
@@ -619,7 +642,7 @@ class Engine:
                 self._save(force=True)
                 return .02
             if elapsed < action.timeout:
-                if action.event == 'repeat_opened':
+                if fast_summon_event(action.event,action.data):
                     return REPEAT_UI_DELAY
                 return .08 if self.planner.mode == 'gem_register' else .12
             if action.event=='strength_five_off':
@@ -652,6 +675,9 @@ class Engine:
                 self._save(force=True)
                 return .05
             return self._recover(action.name, obs)
+        if self.planner.ctx.get('summon_result_due_v8129') and obs.local:
+            self._summon_receipt(obs)
+            self._save()
         if self.planner.mode == 'soul' and obs.local and obs.state in ('hero_inventory_full','hero_overflow','equipment_full'):
             return self._pause('단순 소환 반복: 인벤토리 부족 · 정리 후 F6',obs)
         # Do not wait for the normal inactivity timer when navigation keeps
@@ -707,6 +733,7 @@ class Engine:
                 except Exception:
                     pass
             self.stop.wait(min(10, max(0 if self.planner.mode == 'soul' else .01, delay)))
+        self.summon_stats.stop()
         held=sum(len(ids) for ids in self.planner.ctx.get('gem_unverified',{}).values())
         done='보석 아래 방향 순회 종료' if self.planner.mode=='gem_register' else '검사 완료'
         self.tell(self._pause_reason or ((f'{done} · 결과 미확인 {held}칸 (수동 확인 필요)' if held else done) if self.finished else '정지 · 다음 시작 때 진행 상태 복원'))

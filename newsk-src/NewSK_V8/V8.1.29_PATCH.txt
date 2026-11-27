@@ -1,0 +1,4 @@
+NewSK V8.1.29
+- All six summon modes: purchase, repeat and SKIP begin local screen verification after 0.05s; progress as soon as the expected screen is recognized. Keep durable purchase intent and no duplicate purchase; legacy burst and other commits keep previous timing.
+- Session statistics count verified result screens only, including purchase-to-SKIP-to-result. Rate uses up to the last 60 seconds, starts displaying after 10 seconds. Hourly and cumulative ruby consumption are estimates based on configurable ruby price per summon transaction (default 200). Not an OCR reading or net balance measurement.
+- Update prior timing regression tests for the requested policy, retaining separate-click and transaction guard assertions. No live emulator validation.
