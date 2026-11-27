@@ -8,6 +8,7 @@ MODES = {
     'register': '7. 장비 등록작', 'sweep': '8. 소탕 반복',
     'gem_register': '9. 보석 등록작', 'gem_awaken': '10. 보석 균등 신화각성',
     'breakthrough': '11. 장비 돌파 / 진화 / 골드 강화',
+    'soul_auto': '12. 영혼의 조각 소환 / 자동 복귀',
 }
 
 

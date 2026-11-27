@@ -72,6 +72,12 @@ class Detector:
             state = 'fusion_result'
         elif has('sweep_reward') and has('sweep_exit'):
             state = 'sweep_reward'
+        elif mode=='soul_auto' and has('soul_purchase') and has('soul_buy'):
+            state = 'purchase_repeat'
+            facts['soul_purchase']=True
+        elif mode=='soul_auto' and v.soul_first_purchase(img):
+            state = 'purchase_first'
+            facts['soul_purchase']=True
         elif has('hero_repeat_purchase') or has('soul_buy'):
             state = 'purchase_repeat'
         elif has('purchase_button'):
@@ -134,11 +140,15 @@ class Detector:
             for mode_name, name in [('hero', 'hero_offer'), ('exclusive', 'ex_offer'),
                                     ('accessory', 'ac_offer'), ('gear', 'gear_offer'), ('gem', 'gem_offer')]:
                 facts['offer_' + mode_name] = has(name)
+            if mode=='soul_auto':
+                facts['offer_soul_auto']=v.soul_shop_offer(img)
         elif has('home'):
             state = 'home'
         elif has('sweep_start'):
             state = 'sweep_blocked' if has('sweep_blocked_rania') else 'sweep_start'
         elif has('result_confirm') or has('result') or has('soul_repeat'):
             state = 'summon_result'
+            if mode=='soul_auto':
+                facts['soul_result']=has('soul_repeat')
         av.enrich(img, state, facts, mode)
         return Observation(state, facts, fingerprint(img), img, found)

@@ -142,7 +142,7 @@ class App:
         self.reset_button.pack(side='left', padx=(5, 0))
         self.status = ttk.Label(wrap, text='준비 · 미뮤 게임 화면을 켜고 기능을 선택하세요.', style='Status.TLabel', wraplength=660)
         self.status.pack(anchor='w', fill='x', pady=(0, 8))
-        self.detail = ttk.Label(wrap, text='키 없이도 11개 기능 사용 가능', wraplength=660)
+        self.detail = ttk.Label(wrap, text='키 없이도 12개 기능 사용 가능', wraplength=660)
         self.detail.pack(anchor='w')
         self.summon_detail=ttk.Label(wrap,text='소환 통계 · 실행 시 집계',wraplength=700)
         self.summon_detail.pack(anchor='w',fill='x',pady=(3,0))
@@ -447,11 +447,13 @@ class App:
         for box in (self.gear_box, self.gem_box, self.provider_box):
             box.configure(state='disabled' if self.busy else 'readonly')
         self.summon_price_box.configure(state=state)
-        if self.engine and self.engine.planner.mode in ('hero','soul','exclusive','accessory','gear','gem'):
+        if self.engine and self.engine.planner.mode in ('hero','soul','exclusive','accessory','gear','gem','soul_auto'):
             stats=self.engine.summon_stats.snapshot()
             rate='측정 중' if stats['rate'] is None else f"{stats['rate']:.1f}회/분"
             hourly='측정 중' if stats['hourly'] is None else f"{stats['hourly']:,} 루비/시간"
-            self.summon_detail.configure(text=f"소환 {stats['total']:,}회 · {rate} · 예상 {hourly} · 누적 추정 {stats['spent']:,} 루비")
+            suffix=(f" · 복구 전 미확인 {self.engine.planner.ctx.get('soul_unverified',0)}회"
+                    if self.engine.planner.mode=='soul_auto' else '')
+            self.summon_detail.configure(text=f"소환 {stats['total']:,}회 · {rate} · 예상 {hourly} · 누적 추정 {stats['spent']:,} 루비"+suffix)
         else:
             self.summon_detail.configure(text='소환 통계 · 소환 작업 실행 시 집계')
         if self.engine:

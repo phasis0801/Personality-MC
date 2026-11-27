@@ -214,7 +214,7 @@ class Engine:
             if restored.name == '강화 등급 선택창 열기' and restored.kind != 'commit':
                 restored.xy = (567,150)
                 pending['attempt'] = 1
-            if restored.event == 'repeat_opened':
+            if restored.event == 'repeat_opened' and self.planner.mode!='soul_auto':
                 restored.source = C('summon_result')
             pending['action']=restored.dump()
             self.pending = pending
@@ -285,6 +285,8 @@ class Engine:
         if not c.get('summon_result_due_v8129'):
             return
         if obs.state=='summon_result':
+            if self.planner.mode=='soul_auto' and obs.facts.get('soul_result') is not True:
+                return
             c.pop('summon_result_due_v8129',None)
             self.summon_stats.record()
         elif obs.state in ('hero_overflow','hero_inventory_full','equipment_full','purchase_first','purchase_repeat','home','shop','hero','equipment'):
@@ -478,6 +480,8 @@ class Engine:
             return .5
         c.update(launcher_attempts=attempts+1,launcher_last_wall=self.wall(),
                  launcher_entry_pending=True,launcher_entry_tapped=False)
+        if self.planner.mode=='soul_auto':
+            c['soul_relaunch_pending']=True
         c.pop('title_taps_v813',None)
         c.pop('title_last_wall',None)
         self._entry_previous = None
@@ -537,7 +541,28 @@ class Engine:
         if obs.state == 'app_launcher':
             return self._launcher(obs)
         if obs.state == 'game_title':
+            if self.planner.mode=='soul_auto' and obs.local:
+                self.planner.ctx['soul_relaunch_pending']=True
+                self._save()
             return self._title_entry(obs)
+        if self.planner.mode=='soul_auto' and obs.local and obs.state=='home':
+            c=self.planner.ctx
+            # A verified return to home after restart ends the old dialog.
+            # Never replay the old purchase; count its unknown outcome separately.
+            recovery=c.get('soul_relaunch_pending') or self.pending is not None or c.get('summon_result_due_v8129')
+            if recovery:
+                if self.stable<2:return .1
+                uncertain=(bool(c.pop('summon_result_due_v8129',False)) or
+                           bool(self.pending and self.pending['action'].get('kind')=='commit'))
+                if uncertain:
+                    c['soul_unverified']=c.get('soul_unverified',0)+1
+                self.pending=None
+                self._matches=self._source_frames=0
+                c.pop('soul_relaunch_pending',None)
+                c.update(phase='summon',summon_next='repeat')
+                self._save(force=True)
+                self.journal.event('recovery','영혼 조각: 메인 복귀 확인 · 새 소환상점 진입',
+                                   previous_purchase_unverified=uncertain)
         if obs.local and obs.state not in UNKNOWN_STATES and obs.state not in ('network_error','network_connecting') and self.stable >= 2:
             if self.planner.ctx.pop('title_taps_v813',None) is not None:
                 self.planner.ctx.pop('title_last_wall',None)
@@ -600,7 +625,7 @@ class Engine:
                     return 0
                 return 0 if self.planner.mode == 'soul' else .02
             # Old saved V8.1.2 repeat actions also ignore volatile result hashes.
-            source = obs.local and (obs.state == 'summon_result' if action.event == 'repeat_opened' else action.source.matches(obs))
+            source = obs.local and (obs.state == 'summon_result' if action.event == 'repeat_opened' and self.planner.mode!='soul_auto' else action.source.matches(obs))
             if (self.planner.mode == 'gem_register' and action.name == '빈 보석 칸 선택'
                     and obs.local and obs.state == 'account'):
                 f = obs.facts
@@ -678,7 +703,7 @@ class Engine:
         if self.planner.ctx.get('summon_result_due_v8129') and obs.local:
             self._summon_receipt(obs)
             self._save()
-        if self.planner.mode == 'soul' and obs.local and obs.state in ('hero_inventory_full','hero_overflow','equipment_full'):
+        if self.planner.mode in ('soul','soul_auto') and obs.local and obs.state in ('hero_inventory_full','hero_overflow','equipment_full'):
             return self._pause('단순 소환 반복: 인벤토리 부족 · 정리 후 F6',obs)
         # Do not wait for the normal inactivity timer when navigation keeps
         # completing the same step. This is advisory, and never overrides a commit.

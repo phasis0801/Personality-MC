@@ -15,7 +15,7 @@ def at(name, x, screenshot_y, obs, *expected, **kwargs):
 
 class Planner:
     def __init__(self, mode, gear_limit=6, gem_limit=5, context=None, fast=False):
-        if mode not in ('hero', 'soul', *EQUIPMENT, 'register', 'sweep', 'gem_register', 'gem_awaken', 'breakthrough'):
+        if mode not in ('hero', 'soul', *EQUIPMENT, 'register', 'sweep', 'gem_register', 'gem_awaken', 'breakthrough', 'soul_auto'):
             raise ValueError('알 수 없는 기능')
         if gear_limit not in (5, 6) or gem_limit not in (5, 6):
             raise ValueError('판매 등급은 5 또는 6이어야 합니다.')
@@ -48,6 +48,8 @@ class Planner:
             return workflows.prepare_scroll(self, workflows.breakthrough(self, obs))
         if s == 'network_error':
             return A('서버 연결 재시도', 760, 562, obs, C('summon_result','purchase_repeat','shop','home'), timeout=5)
+        if self.mode == 'soul_auto':
+            return self.soul_auto(obs)
         if self.mode == 'register':
             return self.registration(obs)
         if self.mode == 'sweep':
@@ -104,6 +106,48 @@ class Planner:
             return at('뽑기 생략: 구매창 닫고 정리 계속',500,698 if s=='purchase_first' else 653,obs,
                       C('shop','summon_result','home','hero','equipment'))
         return None
+
+    def soul_auto(self,obs):
+        s,f=obs.state,obs.facts
+        self.ctx['phase']='summon'
+        if s=='home':
+            return at('영혼 조각: 소환상점 이동',504,676,obs,C('shop'))
+        if s=='shop':
+            if f.get('tab')!=0:
+                return at('영웅 소환 탭 선택',744,143,obs,C('shop',tab=0))
+            if f.get('offer_soul_auto') is not True:
+                return Wait('영혼의 조각 소환 상품 인식 대기 · 다른 상품 구매 금지',protected=True)
+            return A('영혼의 조각 소환 상품 열기',830,535,obs,
+                     C('purchase_first',soul_purchase=True),C('purchase_repeat',soul_purchase=True),
+                     timeout=5,max_attempts=2)
+        if s in ('purchase_first','purchase_repeat'):
+            if f.get('soul_purchase') is not True:
+                # Never buy an ordinary hero/equipment offer in the dedicated mode.
+                xy=(500,666) if s=='purchase_first' else (520,621)
+                return A('다른 소환 구매창 취소',*xy,obs,C('shop','summon_result','home'),
+                         timeout=4,max_attempts=1)
+            xy=(785,666) if s=='purchase_first' else (760,621)
+            action=A('영혼 조각 구매',*xy,obs,C('summon_result',soul_result=True),
+                     C('summon_skip','hero_inventory_full','hero_overflow','equipment_full'),
+                     kind='commit',event='first_summon' if s=='purchase_first' else 'summon_bought',
+                     timeout=30,max_attempts=1)
+            action.source=C(s,soul_purchase=True)
+            return action
+        if s=='summon_result':
+            if f.get('soul_result') is not True:
+                return at('다른 소환 결과 닫기',1130,697,obs,C('shop','home'),max_attempts=1)
+            action=at('영혼 조각 한번 더',150,704,obs,
+                      C('purchase_repeat',soul_purchase=True),C('purchase_first',soul_purchase=True),
+                      timeout=3,event='repeat_opened')
+            action.source=C(s,soul_result=True)
+            return action
+        if s=='summon_skip':
+            return at('소환 연출 SKIP',1232,81,obs,C('summon_result',soul_result=True),
+                      C('hero_inventory_full','hero_overflow','equipment_full'),
+                      event='summon_skip_clicked',max_attempts=2)
+        if s in ('hero_inventory_full','hero_overflow','equipment_full'):
+            return Wait('영혼 조각: 인벤토리 부족 · 정리 후 F6',protected=True)
+        return Wait('영혼 조각 전용 소환 화면 확인 중',protected=True)
 
     def summoning(self, obs):
         s, f = obs.state, obs.facts

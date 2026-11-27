@@ -47,6 +47,39 @@ def match_template(img,name):
   if reference>0 and float(np.mean(patch[mask]))/reference<.55:return False
  return True
 
+# The shipped, real shop fixture is also a reference for the exact offer.
+# Only its fixed button title is used; animated banners and ruby balance are excluded.
+_soul_shop_image=cv2.imdecode(np.frombuffer((ROOT/'tests'/'fixtures'/'20261124-153538.png').read_bytes(),np.uint8),cv2.IMREAD_COLOR)
+_soul_shop_label=_soul_shop_image[500:532,786:952].copy()
+del _soul_shop_image
+
+def soul_shop_offer(img):
+ region=img[494:538,780:958]
+ if region.shape[0]<32 or region.shape[1]<166:return False
+ score=float(cv2.matchTemplate(region,_soul_shop_label,cv2.TM_CCOEFF_NORMED).max())
+ return score>=.90 and shop_tab_active(img,0)
+
+def soul_first_purchase(img):
+ # The first purchase prompt uses a smaller rendering of the same Korean
+ # title, and a separate purple purchase button. Both must be visible.
+ title=T['soul_purchase']
+ search=(cv2.cvtColor(img[530:586,320:980],cv2.COLOR_BGR2GRAY)>155).astype(np.float32)
+ gray=cv2.cvtColor(title,cv2.COLOR_BGR2GRAY)
+ best=0.
+ for width in range(165,261,5):
+  height=round(gray.shape[0]*width/gray.shape[1])
+  mask=(cv2.resize(gray,(width,height),interpolation=cv2.INTER_AREA)>155).astype(np.float32)
+  if mask.std()>.05:
+   best=max(best,float(cv2.matchTemplate(search,mask,cv2.TM_CCOEFF_NORMED).max()))
+ if best<.72:return False
+ # The first-purchase button template includes the ordinary hero price.
+ # Check only the right-hand word "구매", not its price.
+ button=T['purchase_button']
+ word=button[12:46,150:225]
+ region=img[639:692,795:902]
+ if region.shape[0]<word.shape[0] or region.shape[1]<word.shape[1]:return False
+ return float(cv2.matchTemplate(region,word,cv2.TM_CCOEFF_NORMED).max())>=.84
+
 def shop_tab_active(img,tab):
  # The selected blue strip is independent of the similar inactive tab text.
  if not seen(img,'shop'): return False
