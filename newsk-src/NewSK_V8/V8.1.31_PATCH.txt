@@ -1,0 +1,2 @@
+NewSK V8.1.31
+Independent main/sub API slots: provider, model, encrypted key. Sub optional, main first for each diagnosis; on eligible HTTP, connection or invalid-response failures, one sub attempt within shared hourly cap. Preserve legacy 503 model fallback when no usable sub. No secret in settings/logs. Existing main keys retained. Settings apply at next macro start. Mock regression tests; live API/Windows UI not validated.

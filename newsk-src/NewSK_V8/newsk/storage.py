@@ -83,6 +83,7 @@ DEFAULT_SETTINGS = {
     'mode': 'hero', 'adb_path': '', 'device': '', 'gear_limit': 6, 'gem_limit': 5,
     'ai_enabled': False, 'ai_provider': 'gemini', 'ai_model': 'gemini-4-hydrogen',
     'ai_max_per_hour': 12, 'ai_auto_retry_notice': False,
+    'ai_sub_provider': '', 'ai_sub_model': '',
     'ai_recovery': True, 'fast_summon': False, 'summon_price': 200,
 }
 

@@ -104,6 +104,19 @@ class App:
         self.previous_provider = self.provider.get()
         self.key = tk.StringVar(value=self.provider_keys.get(self.previous_provider, ''))
         self.key.trace_add('write', self.key_edited)
+        for provider in PROVIDERS:
+            slot='sub_'+provider
+            try:self.provider_keys[slot]=self.key_store.load(slot)
+            except Exception:
+                self.provider_keys[slot]=''
+                self.post('log',slot+' 저장 키 읽기 실패 · 다시 입력하세요.')
+        sub=self.settings.get('ai_sub_provider','')
+        self.sub_provider=tk.StringVar(value=sub if sub in PROVIDERS else '')
+        self.previous_sub=self.sub_provider.get()
+        self.sub_model=tk.StringVar(value=self.settings.get('ai_sub_model','') or PROVIDERS.get(self.previous_sub,''))
+        self.sub_key=tk.StringVar(value=self.provider_keys.get('sub_'+self.previous_sub,''))
+        self.switching_sub=False
+        self.sub_key.trace_add('write',self.sub_key_edited)
         self.ai_limit = tk.IntVar(value=self.settings['ai_max_per_hour'])
         config.columnconfigure(1, weight=1)
         ttk.Label(config, text='미뮤 ADB').grid(row=0, column=0, sticky='w', pady=4)
@@ -115,24 +128,40 @@ class App:
         ttk.Label(config, text='빈칸이면 자동 검색 · 예: 127.0.0.1:21513').grid(row=2, column=1, columnspan=2, sticky='w')
         ttk.Separator(config).grid(row=3, column=0, columnspan=3, sticky='ew', pady=9)
         ttk.Checkbutton(config, text='막힘이 지속될 때 AI 화면 판단 사용', variable=self.ai_enabled).grid(row=4, column=0, columnspan=3, sticky='w')
-        ttk.Label(config, text='제공자').grid(row=5, column=0, sticky='w', pady=4)
+        ttk.Label(config, text='메인 플랫폼').grid(row=5, column=0, sticky='w', pady=4)
         self.provider_box = ttk.Combobox(config, textvariable=self.provider, values=tuple(PROVIDERS), state='readonly', width=12)
         self.provider_box.grid(row=5, column=1, sticky='w', padx=7)
         self.provider_box.bind('<<ComboboxSelected>>', self.change_provider)
-        ttk.Label(config, text='API 키').grid(row=6, column=0, sticky='w', pady=4)
+        ttk.Label(config, text='메인 API 키').grid(row=6, column=0, sticky='w', pady=4)
         key_row = ttk.Frame(config)
         key_row.grid(row=6, column=1, columnspan=2, sticky='ew', padx=7)
         ttk.Entry(key_row, textvariable=self.key, show='●').pack(side='left',fill='x',expand=True)
         ttk.Button(key_row,text='저장',command=self.save_current_key).pack(side='left',padx=(5,0))
         ttk.Button(key_row,text='삭제',command=self.delete_current_key).pack(side='left',padx=(5,0))
         ttk.Label(config, text='키 자동 암호화 저장 · 다음 실행 때 복원 · 설정/로그에는 키를 넣지 않습니다.').grid(row=7, column=0, columnspan=3, sticky='w')
-        ttk.Label(config, text='모델').grid(row=8, column=0, sticky='w', pady=4)
+        ttk.Label(config, text='메인 모델').grid(row=8, column=0, sticky='w', pady=4)
         ttk.Entry(config, textvariable=self.model).grid(row=8, column=1, sticky='ew', padx=7)
         ttk.Spinbox(config, from_=1, to=60, textvariable=self.ai_limit, width=5).grid(row=8, column=2)
-        ttk.Label(config, wraplength=620, text='오른쪽 숫자: 시간당 최대 호출 · 동일 화면 재호출 안 함 · 최소 60초 간격').grid(row=9, column=0, columnspan=3, sticky='w')
-        ttk.Checkbutton(config, text='단일 재시도 버튼이 있는 연결 오류 알림은 AI 확인 후 재시도', variable=self.ai_retry).grid(row=10, column=0, columnspan=3, sticky='w', pady=(5, 0))
-        ttk.Checkbutton(config,text='AI가 복구 행동 선택·실행 (뒤로 / 홈 / 알림 닫기 / 단계 재판단)',variable=self.ai_recovery).grid(row=11,column=0,columnspan=3,sticky='w')
-        ttk.Label(config, text='활성화하면 막힌 시점의 게임 화면 1장을 API로 전송합니다.').grid(row=12, column=0, columnspan=3, sticky='w')
+        ttk.Label(config,wraplength=620,text='오른쪽 숫자: 메인·서브 합산 시간당 호출 한도 · 최소 60초 간격').grid(row=9,column=0,columnspan=3,sticky='w')
+        ttk.Label(config,text='서브 플랫폼').grid(row=10,column=0,sticky='w',pady=3)
+        self.sub_provider_box=ttk.Combobox(config,textvariable=self.sub_provider,values=('',*PROVIDERS),state='readonly',width=12)
+        self.sub_provider_box.grid(row=10,column=1,sticky='w',padx=7)
+        self.sub_provider_box.bind('<<ComboboxSelected>>',self.change_sub_provider)
+        ttk.Label(config,text='빈칸: 사용 안 함').grid(row=10,column=2,sticky='w')
+        ttk.Label(config,text='서브 API 키').grid(row=11,column=0,sticky='w',pady=3)
+        sub_row=ttk.Frame(config);sub_row.grid(row=11,column=1,columnspan=2,sticky='ew',padx=7)
+        self.sub_key_box=ttk.Entry(sub_row,textvariable=self.sub_key,show='●')
+        self.sub_key_box.pack(side='left',fill='x',expand=True)
+        self.sub_save=ttk.Button(sub_row,text='저장',command=self.save_sub_settings)
+        self.sub_save.pack(side='left',padx=(5,0))
+        self.sub_delete=ttk.Button(sub_row,text='삭제',command=self.delete_sub_key)
+        self.sub_delete.pack(side='left',padx=(5,0))
+        ttk.Label(config,text='서브 모델').grid(row=12,column=0,sticky='w',pady=3)
+        self.sub_model_box=ttk.Entry(config,textvariable=self.sub_model)
+        self.sub_model_box.grid(row=12,column=1,columnspan=2,sticky='ew',padx=7)
+        ttk.Checkbutton(config,text='단일 재시도 버튼이 있는 연결 오류 알림은 AI 확인 후 재시도',variable=self.ai_retry).grid(row=13,column=0,columnspan=3,sticky='w')
+        ttk.Checkbutton(config,text='AI가 복구 행동 선택·실행 (뒤로 / 홈 / 알림 닫기 / 단계 재판단)',variable=self.ai_recovery).grid(row=14,column=0,columnspan=3,sticky='w')
+        ttk.Label(config,wraplength=690,text='게임 화면을 메인 API로 전송합니다. 메인 실패 시 설정한 서브에도 전송할 수 있습니다.').grid(row=15,column=0,columnspan=3,sticky='w')
         controls = ttk.Frame(wrap)
         controls.pack(fill='x', pady=12)
         self.start_button = ttk.Button(controls, text='시작 / 재개 F6', command=self.start)
@@ -221,7 +250,8 @@ class App:
                       device=self.device.get().strip(), gear_limit=self.gear.get(), gem_limit=self.gem.get(),
                       ai_enabled=self.ai_enabled.get(), ai_auto_retry_notice=self.ai_retry.get(),
                       ai_recovery=self.ai_recovery.get(), fast_summon=self.fast_summon.get(),
-                      ai_provider=self.provider.get(), ai_model=self.model.get().strip(), ai_max_per_hour=self.ai_limit.get())
+                      ai_provider=self.provider.get(), ai_model=self.model.get().strip(), ai_max_per_hour=self.ai_limit.get(),
+                      ai_sub_provider=self.sub_provider.get(),ai_sub_model=self.sub_model.get().strip())
         try:
             values['summon_price']=int(self.summon_price.get())
         except ValueError:
@@ -235,6 +265,35 @@ class App:
         save_settings(ROOT, values)
         self.settings = values
         return values
+
+    def sub_key_edited(self,*_):
+        if self.switching_sub or not self.previous_sub:return
+        slot='sub_'+self.previous_sub
+        self.provider_keys[slot]=self.sub_key.get().strip()
+        self.key_dirty.add(slot)
+        if self.key_save_job is not None:self.root.after_cancel(self.key_save_job)
+        self.key_save_job=self.root.after(800,self.flush_keys)
+
+    def save_sub_settings(self):
+        self.flush_keys()
+        self.settings.update(ai_sub_provider=self.sub_provider.get(),ai_sub_model=self.sub_model.get().strip())
+        try:save_settings(ROOT,self.settings)
+        except OSError:self.post('log','서브 플랫폼 설정 저장 실패')
+
+    def delete_sub_key(self):
+        self.sub_key.set('')
+        self.flush_keys()
+
+    def change_sub_provider(self,_=None):
+        self.flush_keys()
+        selected=self.sub_provider.get()
+        self.switching_sub=True
+        try:
+            self.previous_sub=selected
+            self.sub_key.set(self.provider_keys.get('sub_'+selected,''))
+        finally:self.switching_sub=False
+        self.sub_model.set(PROVIDERS.get(selected,''))
+        self.save_sub_settings()
 
     def key_edited(self, *_):
         if self.switching_key:return
@@ -324,6 +383,8 @@ class App:
             self.post('status', str(e))
             return
         key = self.key.get().strip()
+        sub_key=self.sub_key.get().strip() if cfg['ai_sub_provider'] else ''
+        secrets=(key,sub_key,*self.provider_keys.values())
         self.busy = True
         self.stop.clear()
         self.engine = None
@@ -331,7 +392,7 @@ class App:
         def work():
             journal = None
             try:
-                journal = Journal(ROOT, cfg['mode'], lambda text: self.post('log', text), (key, *self.provider_keys.values()))
+                journal = Journal(ROOT, cfg['mode'], lambda text: self.post('log', text), secrets)
                 self.journal = journal
                 adb = Adb(self.stop, lambda text: journal.event('connection', text), cfg['adb_path'], cfg['device'])
                 serial = adb.connect()
@@ -341,14 +402,16 @@ class App:
                     checkpoint = Checkpoint(ROOT, serial, cfg['mode'])
                     advisor = Advisor(key, cfg['ai_model'], cfg['ai_enabled'], cfg['ai_max_per_hour'],
                                       cfg['ai_auto_retry_notice'], lambda text: journal.event('ai', text),
-                                      provider=cfg['ai_provider'], recovery=cfg['ai_recovery'])
+                                      provider=cfg['ai_provider'], recovery=cfg['ai_recovery'],
+                                      sub_provider=cfg['ai_sub_provider'],sub_model=cfg['ai_sub_model'],sub_key=sub_key)
                     engine = Engine(planner, adb, Detector(), checkpoint, journal, self.stop,
                                     lambda text: self.post('status', text), advisor,
                                     summon_price=cfg['summon_price'])
                     engine.restore()
                     self.engine = engine
                     journal.event('ai', f'AI 화면 판단 {"ON" if cfg["ai_enabled"] else "OFF"} · 자동 복구 {"ON" if cfg["ai_recovery"] else "OFF"} · API 키 {"설정됨" if key else "없음"}')
-                    if cfg['ai_enabled'] and not key:
+                    journal.event('ai','서브 API: '+(cfg['ai_sub_provider'] or '사용 안 함')+(' · 전환 가능' if advisor.sub_ready else ' · 비활성/키 없음/동일 설정'))
+                    if cfg['ai_enabled'] and not key and not advisor.sub_ready:
                         journal.event('ai', 'API 키가 없어 로컬 복구만 사용합니다.')
                     engine.run()
             except InterruptedError:
@@ -388,7 +451,7 @@ class App:
             return
         try:
             journal = Journal(ROOT, engine.planner.mode, lambda text: self.post('log', text),
-                              (self.key.get(), *self.provider_keys.values()))
+                              (self.key.get(),self.sub_key.get(),*self.provider_keys.values()))
             try:
                 journal.events.extend(engine.journal.events)
                 journal.actions.extend(engine.journal.actions)
@@ -444,8 +507,11 @@ class App:
         self.reset_button.configure(state=state)
         for radio in self.radios:
             radio.configure(state=state)
-        for box in (self.gear_box, self.gem_box, self.provider_box):
+        for box in (self.gear_box, self.gem_box, self.provider_box,self.sub_provider_box):
             box.configure(state='disabled' if self.busy else 'readonly')
+        sub_state='disabled' if self.busy or not self.sub_provider.get() else 'normal'
+        for widget in (self.sub_key_box,self.sub_model_box,self.sub_save,self.sub_delete):
+            widget.configure(state=sub_state)
         self.summon_price_box.configure(state=state)
         if self.engine and self.engine.planner.mode in ('hero','soul','exclusive','accessory','gear','gem','soul_auto'):
             stats=self.engine.summon_stats.snapshot()
@@ -470,7 +536,7 @@ class App:
         self.root.after(100, self.tick)
 
     def quit(self):
-        self.flush_keys()
+        self.save_sub_settings()
         self.closed = True
         self.stop.set()
         if self.keyboard:

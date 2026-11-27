@@ -96,7 +96,7 @@ def parse_advice(response, provider='openai'):
 class Advisor:
     def __init__(self, key='', model='', enabled=False, max_per_hour=12,
                  auto_retry=False, log=lambda *_: None, clock=time.monotonic, sender=None,
-                 provider='openai', recovery=False):
+                 provider='openai', recovery=False, sub_provider='', sub_key='', sub_model='', sub_sender=None):
         if provider not in PROVIDERS:
             raise ValueError('API 제공자는 Gemini 또는 OpenAI여야 합니다.')
         self.recovery = recovery
@@ -105,6 +105,14 @@ class Advisor:
         self.max_per_hour = max(1, min(60, int(max_per_hour)))
         self.auto_retry, self.log, self.clock = auto_retry, log, clock
         self.sender = sender or self._http
+        if sub_provider and sub_provider not in PROVIDERS:
+            raise ValueError('서브 API 제공자는 Gemini 또는 OpenAI여야 합니다.')
+        self.sub_provider=sub_provider
+        self.sub_key=sub_key.strip()
+        self.sub_model=sub_model.strip() or PROVIDERS.get(sub_provider,'')
+        self.sub_sender=sub_sender or (lambda payload:self._http(payload,self.sub_provider,self.sub_key))
+        self.sub_ready=bool(sub_provider and self.sub_key and
+            (sub_provider,self.sub_key,self.sub_model)!=(self.provider,self.key,self.model))
         self.calls = deque()
         self.last_call = -1e9
         self.last_fingerprint = ''
@@ -124,7 +132,7 @@ class Advisor:
             self.log('AI 진단 대기: ' + reason)
         return False
 
-    def payload(self, obs, mode, phase, pending, model=None):
+    def payload(self, obs, mode, phase, pending, model=None, provider=None):
         ok, buf = cv2.imencode('.jpg', obs.image, [cv2.IMWRITE_JPEG_QUALITY, 90])
         if not ok:
             raise ValueError('AI용 화면 압축 실패')
@@ -132,7 +140,7 @@ class Advisor:
         context = json.dumps({'mode': mode, 'phase': phase,
                               'pending_transaction': pending, 'local_state': obs.state}, ensure_ascii=False)
         model = model or self.model
-        if self.provider == 'gemini':
+        if (provider or self.provider) == 'gemini':
             return {'model': model, 'store': False, 'system_instruction': INSTRUCTIONS,
                     'input': [{'type': 'text', 'text': context},
                               {'type': 'image', 'mime_type': 'image/jpeg', 'data': data}],
@@ -147,13 +155,15 @@ class Advisor:
                 'text': {'format': {'type': 'json_schema', 'name': 'game_screen_status',
                                     'strict': True, 'schema': SCHEMA}}}
 
-    def _http(self, payload):
-        if self.provider == 'gemini':
+    def _http(self, payload, provider=None, key=None):
+        provider=provider or self.provider
+        key=self.key if key is None else key
+        if provider == 'gemini':
             endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions'
-            headers = {'x-goog-api-key': self.key, 'Api-Revision': '2026-05-20'}
+            headers = {'x-goog-api-key': key, 'Api-Revision': '2026-05-20'}
         else:
             endpoint = 'https://api.openai.com/v1/responses'
-            headers = {'Authorization': 'Bearer ' + self.key}
+            headers = {'Authorization': 'Bearer ' + key}
         headers['Content-Type'] = 'application/json'
         req = urllib.request.Request(endpoint,
             data=json.dumps(payload).encode('utf-8'), method='POST',
@@ -171,7 +181,7 @@ class Advisor:
     def request(self, obs, mode, phase, pending):
         if not self.enabled:
             return self._blocked('AI 화면 판단 비활성화')
-        if not self.key:
+        if not self.key and not self.sub_ready:
             return self._blocked('API 키 없음')
         if obs.image is None:
             return self._blocked('전송할 화면 없음')
@@ -201,42 +211,55 @@ class Advisor:
             self.calls.append(now)
             active = self.fallback_model if now < self.fallback_until else self.model
         self.last_block_reason = ''
-        self.log(f'AI API 요청 시작 · {self.provider}/{active} · {mode}/{obs.state} · 자동 복구 {"ON" if self.recovery else "OFF"}')
+        self.log(f'AI API 요청 시작 · {"메인 " + self.provider + "/" + active if self.key else "서브 " + self.sub_provider + "/" + self.sub_model} · {mode}/{obs.state} · 자동 복구 {"ON" if self.recovery else "OFF"}')
         image = obs.image.copy()
 
         def worker():
             try:
-                payload = self.payload(obs, mode, phase, pending, model=active)
-                try:
-                    response = self.sender(payload)
-                except urllib.error.HTTPError as first:
-                    # One fallback per diagnosis, only for explicit 503 from
-                    # the preferred model. No provider/key switch or 429 bypass.
-                    if first.code != 503 or active != self.model or self.fallback_attempted:
-                        raise
-                    alternative = next((m for m in FALLBACK_MODELS[self.provider] if m != active), None)
-                    with self.lock:
-                        now = self.clock()
-                        while self.calls and now - self.calls[0] >= 3600:
-                            self.calls.popleft()
-                        allowed = bool(alternative and len(self.calls) < self.max_per_hour)
-                        if allowed:
-                            self.fallback_attempted = True
-                            self.calls.append(now)
-                            self.last_call = now
-                    if not allowed:
-                        self.log('AI HTTP 503 · 대체 모델 호출 한도 부족 · 로컬 복구 계속')
-                        raise
-                    self.log(f'AI HTTP 503 · 대체 모델 전환: {active} → {alternative} · 1회 재요청')
-                    response = self.sender(dict(payload, model=alternative))
-                    # Only a validated successful response activates fallback.
-                    result = parse_advice(response, self.provider)
-                    with self.lock:
-                        self.fallback_model = alternative
-                        self.fallback_until = self.clock() + FALLBACK_SECONDS
-                    self.log(f'AI 대체 모델 응답 정상 · {alternative} · 5분간 사용')
+                if not self.key:
+                    result=parse_advice(self.sub_sender(self.payload(obs,mode,phase,pending,
+                        model=self.sub_model,provider=self.sub_provider)),self.sub_provider)
                 else:
-                    result = parse_advice(response, self.provider)
+                    payload=self.payload(obs,mode,phase,pending,model=active)
+                    try:
+                        result=parse_advice(self.sender(payload),self.provider)
+                    except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as first:
+                        code=first.code if isinstance(first,urllib.error.HTTPError) else None
+                        eligible=code is None or code in (400,401,403,404,408,429,500,502,503,504)
+                        sub=self.sub_ready and eligible
+                        alternative=(self.sub_model if sub else
+                            next((m for m in FALLBACK_MODELS[self.provider] if m!=active),None)
+                            if not self.sub_ready and code==503 and active==self.model else None)
+                        if not alternative or self.fallback_attempted:raise
+                        with self.lock:
+                            now=self.clock()
+                            while self.calls and now-self.calls[0]>=3600:self.calls.popleft()
+                            allowed=len(self.calls)<self.max_per_hour
+                            if allowed:
+                                self.fallback_attempted=True
+                                self.calls.append(now)
+                                self.last_call=now
+                        if not allowed:
+                            self.log('AI 대체 호출 한도 부족 · 로컬 복구 계속')
+                            raise
+                        reason='HTTP '+str(code) if code is not None else type(first).__name__
+                        if sub:
+                            self.log(f'AI 메인 {reason} · 서브 플랫폼 전환: {self.sub_provider}/{alternative}')
+                            try:
+                                result=parse_advice(self.sub_sender(self.payload(obs,mode,phase,pending,
+                                    model=alternative,provider=self.sub_provider)),self.sub_provider)
+                            except Exception as second:
+                                label='HTTP '+str(second.code) if isinstance(second,urllib.error.HTTPError) else type(second).__name__
+                                self.log('AI 서브 실패: '+label+' · 로컬 복구 계속')
+                                raise first from None
+                            self.log('AI 서브 응답 정상 · 다음 진단은 메인 우선')
+                        else:
+                            self.log(f'AI HTTP 503 · 대체 모델 전환: {active} → {alternative} · 1회 재요청')
+                            result=parse_advice(self.sender(dict(payload,model=alternative)),self.provider)
+                            with self.lock:
+                                self.fallback_model=alternative
+                                self.fallback_until=self.clock()+FALLBACK_SECONDS
+                            self.log(f'AI 대체 모델 응답 정상 · {alternative} · 5분간 사용')
                 with self.lock:
                     self.result = result, image
                     self.retry_count = 0
