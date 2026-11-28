@@ -3,6 +3,7 @@ import json
 import time
 from collections import deque
 from .runtime_policy import speed_config, input_delay, Repetition
+from .return_recovery import can_reconcile, archive_and_replan
 from .summon_stats import SummonStats
 
 from .types import Action, Wait, A, C, REPEAT_UI_DELAY, fast_summon_event, SUMMON_PURCHASE_EVENTS
@@ -355,6 +356,32 @@ class Engine:
             self.last_fingerprint = signature
         self.last_obs = obs
         return obs
+
+    def _reconcile_top_level_return(self,obs):
+        if not self.pending:return False
+        action=Action.read(self.pending['action'])
+        elapsed=self.clock()-self.pending['_sent']
+        if not can_reconcile(self.planner.mode,action,obs,self.stable,elapsed):
+            return False
+        if not archive_and_replan(self.planner,action,obs,self.pending.get('sent_wall')):
+            return False
+        self.pending=None
+        self._matches=self._source_frames=0
+        self._gem_return_signature=None
+        self._gem_return_frames=0
+        self._ready_obs=None
+        self._navigation_key=None
+        self._navigation_repeat=0
+        self._navigation_reported=False
+        self.repetition.items.clear()
+        self._repeat_detected=False
+        self.last_progress=self.wait_since=self.clock()
+        self.recoveries+=1
+        self._save(force=True)
+        self.journal.event('recovery','이전 최종 명령 결과 미확인 · 안전한 상위 화면 복귀 확인 · 현재 작업 재탐색',
+                           action=action.name,destination=obs.state,verified_success=False)
+        self.tell('이전 명령 미확인 기록 보존 · 실제 화면에서 작업 복귀')
+        return True
 
     def _recover(self, reason, obs, protected=False):
         self.tell(('결과 확인 대기: ' if protected else '자동 복구 대기: ') + reason)
@@ -734,6 +761,7 @@ class Engine:
             if c.pop('launcher_panel_closed_v8135',None):
                 c.pop('launcher_panel_closed_at',None)
                 self._save(force=True)
+        if self._reconcile_top_level_return(obs):return .05
         if self._health_check(obs):return .5
         if obs.local and obs.state not in UNKNOWN_STATES and obs.state not in ('network_error','network_connecting') and self.stable >= 2:
             if self.planner.ctx.pop('title_taps_v813',None) is not None:

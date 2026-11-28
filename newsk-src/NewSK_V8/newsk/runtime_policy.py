@@ -53,7 +53,8 @@ def report(engine,root):
           'game_relaunch_attempts':engine.game_relaunch_attempts,
           'verified_game_relaunch_rate':(engine.verified_relaunches/engine.game_relaunch_attempts
                if engine.game_relaunch_attempts else None),
-          'completed':bool(engine.finished),'pending':bool(engine.pending)}
+          'completed':bool(engine.finished),'pending':bool(engine.pending),
+          'unverified_top_level_returns':engine.planner.ctx.get('unverified_return_count',0)}
     name=datetime.now().strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6]+'.json'
     path=Path(root)/'reports'/name
     atomic_json(path,data)

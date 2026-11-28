@@ -357,6 +357,7 @@ def gem_awakening(p,o):
             action.source=C(s,warning_ignore=True,material_count=count)
             return action
         return Wait('재료 1·2번 확인 대기',protected=True)
+    if s=='shop':return p.home(o)
     if s=='home':return tap('영웅 관리',55,675,o,C('hero'))
     if s=='hero':return tap('장비 관리',740,694,o,C('equipment'))
     if s=='account':return tap('장비 관리',1150,139,o,C('equipment'))
