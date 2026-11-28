@@ -1,5 +1,6 @@
 """Interruptible ADB transport. Read retries never repeat a touch command."""
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -209,6 +210,45 @@ class Adb:
                     except TransportUnavailable:
                         pass
         raise last
+
+    @staticmethod
+    def valid_component(value):
+        return bool(isinstance(value,str) and re.fullmatch(
+            r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+/[.A-Za-z_][.A-Za-z0-9_$]*',value))
+
+    def foreground_component(self):
+        raw=self.command('-s',self.device,'shell','dumpsys','activity','activities',timeout=4)
+        for line in raw.decode('utf8','replace').splitlines():
+            if 'mResumedActivity' in line or 'topResumedActivity' in line:
+                for part in line.split():
+                    if self.valid_component(part):return part
+        return ''
+
+    def launcher_component(self,package):
+        if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+',package):return ''
+        raw=self.command('-s',self.device,'shell','cmd','package','resolve-activity','--brief',
+                         '-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER',
+                         '-p',package,timeout=4)
+        for line in reversed(raw.decode('utf8','replace').splitlines()):
+            comp=line.strip()
+            if self.valid_component(comp) and comp.split('/')[0]==package:return comp
+        return ''
+
+    def remember_game_component(self):
+        component=self.foreground_component()
+        if not component:return ''
+        return self.launcher_component(component.split('/')[0])
+
+    def open_verified_game(self,component):
+        if not self.valid_component(component):raise ValueError('게임 실행 정보 형식 오류')
+        package=component.split('/')[0]
+        # Re-resolve in the selected emulator, never execute arbitrary shell text.
+        if self.launcher_component(package)!=component:
+            raise TransportUnavailable('기존 게임 실행 정보 확인 실패')
+        self.command('-s',self.device,'shell','am','start','-n',component,timeout=8)
+
+    def home_key(self):
+        self.command('-s',self.device,'shell','input','keyevent','KEYCODE_HOME',timeout=5)
 
     def tap(self, x, y):
         self.check()

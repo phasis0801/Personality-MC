@@ -1,0 +1,2 @@
+NewSK V8.1.32
+Mode 12: recognize the blank MEmu wallpaper from the 09:08:46 report; remember the resolved launcher component from a confirmed normal game screen and relaunch it on the same selected emulator. If no component has been learned, try HOME to restore icons, with bounded attempts. Preserve purchase intent until verified home. No credentials embedded or login UI automation: the supplied archive does not contain the actual login screen. No live emulator validation.

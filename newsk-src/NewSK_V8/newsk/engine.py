@@ -42,6 +42,7 @@ class Engine:
         self._entry_previous = None
         self._entry_frames = 0
         self._entry_stable_since = None
+        self._game_component_checked=False
 
     def _action_delay(self, action):
         if fast_summon_event(action.event,action.data):
@@ -461,6 +462,55 @@ class Engine:
         self.advisor.request(obs,self.planner.mode,self.planner.ctx.get('phase',''),
                              bool(self.pending and self.pending['action'].get('kind','commit')=='commit'))
 
+    def _remember_soul_game(self,obs):
+        if self._game_component_checked or self.planner.mode!='soul_auto' or not obs.local:
+            return
+        if obs.state not in ('home','shop','summon_result','purchase_repeat','purchase_first'):return
+        if obs.state=='summon_result' and not obs.facts.get('soul_result'):return
+        if obs.state.startswith('purchase') and not obs.facts.get('soul_purchase'):return
+        remember=getattr(self.transport,'remember_game_component',None)
+        if not remember:return
+        self._game_component_checked=True
+        try:component=remember()
+        except TransportUnavailable:return
+        if component:
+            self.planner.ctx['soul_game_component']=component
+            self._save(force=True)
+            self.journal.event('recovery','영혼 조각: 정상 게임 화면에서 실행 정보 확인')
+
+    def _blank_launcher(self,obs):
+        c=self.planner.ctx
+        if not obs.local or self.stable<2:return .5
+        if c.get('launcher_attempts',0)>=2:
+            return self._pause('미뮤 빈 홈에서 게임 재실행 2회 실패 · 직접 확인 후 F6',obs)
+        if self.wall()-c.get('launcher_last_wall',-1e9)<30:return .5
+        component=c.get('soul_game_component')
+        launch=getattr(self.transport,'open_verified_game',None)
+        home=getattr(self.transport,'home_key',None)
+        if not (component and launch) and not home:
+            return self._pause('미뮤 빈 홈 · 실행 정보 없음 · 게임 직접 실행 후 F6',obs)
+        c.update(launcher_attempts=c.get('launcher_attempts',0)+1,
+                 launcher_last_wall=self.wall(),launcher_entry_pending=True,
+                 launcher_entry_tapped=False,soul_relaunch_pending=True)
+        c.pop('title_taps_v813',None)
+        c.pop('title_last_wall',None)
+        self._network_started=None
+        self._network_attempts=0
+        self._save(force=True)
+        if component and launch:
+            self.tell('미뮤 빈 홈 감지 · 확인된 게임 직접 재실행')
+            self.journal.event('relaunch','빈 미뮤 홈 → 확인된 실행 정보로 NewSK 재실행')
+            try:launch(component)
+            except TransportUnavailable:
+                # An uncertain launch is not repeated immediately. Observe first.
+                self.journal.event('recovery','직접 실행 결과 미확인 · 화면 재검사')
+        else:
+            self.tell('미뮤 빈 홈 감지 · HOME 키로 아이콘 복원 시도')
+            self.journal.event('recovery','빈 미뮤 홈 → HOME 키 1회')
+            home()
+        self.recoveries+=1
+        return .5
+
     def _launcher(self, obs):
         # Relaunch is independent of the pending game transaction. Never replace
         # or mark that transaction successful merely because the game exited.
@@ -538,6 +588,9 @@ class Engine:
             if remaining > 0:
                 return min(.20, remaining)
         obs = self._observe()
+        if obs.state=='app_launcher_blank' and self.planner.mode=='soul_auto':
+            return self._blank_launcher(obs)
+        self._remember_soul_game(obs)
         if obs.state == 'app_launcher':
             return self._launcher(obs)
         if obs.state == 'game_title':

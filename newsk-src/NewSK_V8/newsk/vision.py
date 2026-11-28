@@ -5,6 +5,7 @@ from . import vision_core as v
 from .types import Observation
 from . import advanced_vision as av
 from .title_screen import is_title_screen
+from .launcher_blank import blank_launcher
 
 UNKNOWN_STATES = {'unknown', 'alert'}
 
@@ -28,6 +29,8 @@ class Detector:
         special = av.special(img, mode)
         if special:
             return Observation(special[0], special[1], fingerprint(img), img)
+        if mode=='soul_auto' and blank_launcher(img):
+            return Observation('app_launcher_blank',{},fingerprint(img),img)
         found = {}
 
         def has(name):
