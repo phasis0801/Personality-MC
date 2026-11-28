@@ -654,7 +654,6 @@ class Engine:
         if obs.state=='app_launcher_blank' and self.planner.mode=='soul_auto':
             return self._blank_launcher(obs)
         self._remember_soul_game(obs)
-        if self._health_check(obs):return .5
         if obs.state == 'app_launcher':
             return self._launcher(obs)
         if obs.state == 'game_title':
@@ -662,11 +661,16 @@ class Engine:
                 self.planner.ctx['soul_relaunch_pending']=True
                 self._save()
             return self._title_entry(obs)
-        if self.planner.mode=='soul_auto' and obs.local and obs.state=='home':
+        if self.planner.mode=='soul_auto' and obs.local:
             c=self.planner.ctx
-            # A verified return to home after restart ends the old dialog.
-            # Never replay the old purchase; count its unknown outcome separately.
-            recovery=c.get('soul_relaunch_pending') or self.pending is not None or c.get('summon_result_due_v8129')
+            # Some clients reopen the shop directly after a crash/relaunch.
+            # Shop recovery requires the durable relaunch marker and verified
+            # soul offer; a normal pending purchase never expires just by age.
+            home=obs.state=='home'
+            shop=(obs.state=='shop' and obs.facts.get('tab')==0 and
+                  obs.facts.get('offer_soul_auto') is True and bool(c.get('soul_relaunch_pending')))
+            recovery=(home and (c.get('soul_relaunch_pending') or self.pending is not None or
+                                c.get('summon_result_due_v8129'))) or shop
             if recovery:
                 if self.stable<2:return .1
                 uncertain=(bool(c.pop('summon_result_due_v8129',False)) or
@@ -680,10 +684,22 @@ class Engine:
                 self._screen_reference=None
                 if relaunched and self.verified_relaunches<self.game_relaunch_attempts:
                     self.verified_relaunches+=1
+                for key in ('launcher_attempts','launcher_last_wall','launcher_entry_pending',
+                            'launcher_entry_tapped','title_taps_v813','title_last_wall'):
+                    c.pop(key,None)
+                self._entry_previous=None
+                self._entry_frames=0
+                self._entry_stable_since=None
+                self._network_started=None
+                self._network_attempts=0
+                self.last_progress=self.wait_since=self.clock()
                 c.update(phase='summon',summon_next='repeat')
                 self._save(force=True)
-                self.journal.event('recovery','영혼 조각: 메인 복귀 확인 · 새 소환상점 진입',
+                self.journal.event('recovery',
+                                   '영혼 조각: 소환상점 직접 복귀 확인 · 새 소환 진입' if shop else
+                                   '영혼 조각: 메인 복귀 확인 · 새 소환상점 진입',
                                    previous_purchase_unverified=uncertain)
+        if self._health_check(obs):return .5
         if obs.local and obs.state not in UNKNOWN_STATES and obs.state not in ('network_error','network_connecting') and self.stable >= 2:
             if self.planner.ctx.pop('title_taps_v813',None) is not None:
                 self.planner.ctx.pop('title_last_wall',None)

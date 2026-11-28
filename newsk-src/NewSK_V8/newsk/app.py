@@ -534,8 +534,7 @@ class App:
         self.busy = True
         self.stop.clear()
         self.engine = None
-        try:self.lease.arm(cfg['watchdog_enabled'])
-        except OSError:
+        if not self.lease.arm(cfg['watchdog_enabled']):
             self.post('log','워치독 기록 실패 · 일반 실행')
 
         def work():

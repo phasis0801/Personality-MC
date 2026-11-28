@@ -1,0 +1,3 @@
+NewSK V8.1.34
+- Mode 12: after a recorded relaunch, two stable verified soul-offer shop observations also reconcile the interrupted transaction, count unknown outcome separately, clear recovery flags and start a new shop navigation. No replay of old purchase, no age-only cancellation, no cross-mode changes.
+- Watchdog: append complete heartbeat records rather than replacing an open Windows file. Temporary access errors do not escape beat(); ignore partial records, use inactive marker and normal-exit handling. Preserve active-only and two-restart cap. Six regression tests added. Windows/MEmu live test pending.
