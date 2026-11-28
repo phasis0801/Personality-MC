@@ -113,6 +113,10 @@ class Advisor:
         self.sub_sender=sub_sender or (lambda payload:self._http(payload,self.sub_provider,self.sub_key))
         self.sub_ready=bool(sub_provider and self.sub_key and
             (sub_provider,self.sub_key,self.sub_model)!=(self.provider,self.key,self.model))
+        self.slot_failures={'main':0,'sub':0}
+        self.slot_until={'main':0.,'sub':0.}
+        self.recent_actions=[]
+        self.recent_frames=[]
         self.calls = deque()
         self.last_call = -1e9
         self.last_fingerprint = ''
@@ -132,25 +136,60 @@ class Advisor:
             self.log('AI 진단 대기: ' + reason)
         return False
 
+    def set_history(self,actions,frames):
+        # Only known game screens, never launcher, unknown, title or login.
+        allowed={'home','shop','summon_result','purchase_first','purchase_repeat',
+                 'hero','equipment','account','strength','fusion','sale','gem_awakening','transcend',
+                 'equipment_enhance','summon_skip','sweep_start','sweep_reward'}
+        with self.lock:
+            if self.busy:return
+            self.recent_actions=[{'action':str(x.get('action',''))[:100],
+                                  'state':str(x.get('state',''))[:40]} for x in actions[-6:]]
+            self.recent_frames=[(state,cv2.resize(img,(640,360))) for state,img in frames[:-1]
+                                if state in allowed and img is not None][-2:]
+
+    def note_slot(self,slot,error=None):
+        if not self.sub_ready:return
+        with self.lock:
+            if error is None:
+                self.slot_failures[slot]=0
+                self.slot_until[slot]=0.
+            elif isinstance(error,urllib.error.HTTPError) and error.code in (429,503):
+                self.slot_failures[slot]+=1
+                if self.slot_failures[slot]>=2:
+                    self.slot_until[slot]=self.clock()+300
+                    self.log('AI '+slot+' 장애 반복 · 5분 일시 제외')
+            else:
+                self.slot_failures[slot]=0
+
     def payload(self, obs, mode, phase, pending, model=None, provider=None):
         ok, buf = cv2.imencode('.jpg', obs.image, [cv2.IMWRITE_JPEG_QUALITY, 90])
         if not ok:
             raise ValueError('AI용 화면 압축 실패')
         data = base64.b64encode(buf).decode('ascii')
+        history=[]
+        for state,img in self.recent_frames:
+            ok,encoded=cv2.imencode('.jpg',img,[cv2.IMWRITE_JPEG_QUALITY,65])
+            if ok:history.append((state,base64.b64encode(encoded).decode('ascii')))
         context = json.dumps({'mode': mode, 'phase': phase,
-                              'pending_transaction': pending, 'local_state': obs.state}, ensure_ascii=False)
+                              'pending_transaction': pending, 'local_state': obs.state,
+                              'recent_actions':self.recent_actions,
+                              'previous_images':[s for s,_ in history],
+                              'image_order':'first=current, later=historical; act only on current'}, ensure_ascii=False)
         model = model or self.model
         if (provider or self.provider) == 'gemini':
             return {'model': model, 'store': False, 'system_instruction': INSTRUCTIONS,
                     'input': [{'type': 'text', 'text': context},
-                              {'type': 'image', 'mime_type': 'image/jpeg', 'data': data}],
+                              {'type': 'image', 'mime_type': 'image/jpeg', 'data': data}]+
+                              [{'type':'image','mime_type':'image/jpeg','data':v} for _,v in history],
                     'generation_config': {'max_output_tokens': 2048, 'thinking_level': 'low'},
                     'response_format': {'type': 'text', 'mime_type': 'application/json', 'schema': SCHEMA}}
         image = 'data:image/jpeg;base64,' + data
         return {'model': model, 'store': False, 'instructions': INSTRUCTIONS,
                 'input': [{'role': 'user', 'content': [
                     {'type': 'input_text', 'text': context},
-                    {'type': 'input_image', 'image_url': image, 'detail': 'high'}]}],
+                    {'type': 'input_image', 'image_url': image, 'detail': 'high'}]+
+                    [{'type':'input_image','image_url':'data:image/jpeg;base64,'+v,'detail':'low'} for _,v in history]}],
                 'max_output_tokens': 700,
                 'text': {'format': {'type': 'json_schema', 'name': 'game_screen_status',
                                     'strict': True, 'schema': SCHEMA}}}
@@ -189,6 +228,11 @@ class Advisor:
         with self.lock:
             while self.calls and now - self.calls[0] >= 3600:
                 self.calls.popleft()
+            route_sub=(not self.key or now<self.slot_until['main']) and self.sub_ready
+            if route_sub and now<self.slot_until['sub']:
+                return self._blocked('메인·서브 API 일시 제외 중')
+            if not route_sub and now<self.slot_until['main']:
+                return self._blocked('메인 API 일시 제외 중')
             same = obs.fingerprint == self.last_fingerprint
             retry = same and self.retry_at is not None
             if self.busy:
@@ -211,22 +255,29 @@ class Advisor:
             self.calls.append(now)
             active = self.fallback_model if now < self.fallback_until else self.model
         self.last_block_reason = ''
-        self.log(f'AI API 요청 시작 · {"메인 " + self.provider + "/" + active if self.key else "서브 " + self.sub_provider + "/" + self.sub_model} · {mode}/{obs.state} · 자동 복구 {"ON" if self.recovery else "OFF"}')
+        self.log(f'AI API 요청 시작 · {"서브 " + self.sub_provider + "/" + self.sub_model if route_sub else "메인 " + self.provider + "/" + active} · {mode}/{obs.state} · 자동 복구 {"ON" if self.recovery else "OFF"}')
         image = obs.image.copy()
 
         def worker():
             try:
-                if not self.key:
-                    result=parse_advice(self.sub_sender(self.payload(obs,mode,phase,pending,
-                        model=self.sub_model,provider=self.sub_provider)),self.sub_provider)
+                if route_sub:
+                    try:
+                        result=parse_advice(self.sub_sender(self.payload(obs,mode,phase,pending,
+                            model=self.sub_model,provider=self.sub_provider)),self.sub_provider)
+                    except Exception as err:
+                        self.note_slot('sub',err)
+                        raise
+                    self.note_slot('sub')
                 else:
                     payload=self.payload(obs,mode,phase,pending,model=active)
                     try:
                         result=parse_advice(self.sender(payload),self.provider)
+                        self.note_slot('main')
                     except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as first:
+                        self.note_slot('main',first)
                         code=first.code if isinstance(first,urllib.error.HTTPError) else None
                         eligible=code is None or code in (400,401,403,404,408,429,500,502,503,504)
-                        sub=self.sub_ready and eligible
+                        sub=self.sub_ready and eligible and self.clock()>=self.slot_until['sub']
                         alternative=(self.sub_model if sub else
                             next((m for m in FALLBACK_MODELS[self.provider] if m!=active),None)
                             if not self.sub_ready and code==503 and active==self.model else None)
@@ -249,10 +300,12 @@ class Advisor:
                                 result=parse_advice(self.sub_sender(self.payload(obs,mode,phase,pending,
                                     model=alternative,provider=self.sub_provider)),self.sub_provider)
                             except Exception as second:
+                                self.note_slot('sub',second)
                                 label='HTTP '+str(second.code) if isinstance(second,urllib.error.HTTPError) else type(second).__name__
                                 self.log('AI 서브 실패: '+label+' · 로컬 복구 계속')
                                 raise first from None
-                            self.log('AI 서브 응답 정상 · 다음 진단은 메인 우선')
+                            self.note_slot('sub')
+                            self.log('AI 서브 응답 정상 · 메인 제외 기간 종료 후 메인 우선')
                         else:
                             self.log(f'AI HTTP 503 · 대체 모델 전환: {active} → {alternative} · 1회 재요청')
                             result=parse_advice(self.sender(dict(payload,model=alternative)),self.provider)
@@ -285,6 +338,16 @@ class Advisor:
                     self.busy = False
         threading.Thread(target=worker, daemon=True).start()
         return True
+
+    def test_connection(self):
+        # A deliberately synthetic image: never transmit account/login screens
+        # or actual game content from the manual connectivity test.
+        import numpy as np
+        from .types import Observation
+        img=np.zeros((360,640,3),np.uint8)
+        cv2.putText(img,'NEWSK API TEST',(35,170),cv2.FONT_HERSHEY_SIMPLEX,1.2,(255,255,255),2)
+        obs=Observation('unknown',image=img)
+        return parse_advice(self.sender(self.payload(obs,'test','connection_test',False)),self.provider)
 
     def poll(self):
         with self.lock:

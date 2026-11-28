@@ -85,6 +85,8 @@ DEFAULT_SETTINGS = {
     'ai_max_per_hour': 12, 'ai_auto_retry_notice': False,
     'ai_sub_provider': '', 'ai_sub_model': '',
     'ai_recovery': True, 'fast_summon': False, 'summon_price': 200,
+    'watchdog_enabled': True, 'freeze_seconds': 180, 'memory_limit_mb': 0,
+    'memu_index': -1, 'ai_recent_context': True, 'mode_speeds': {}, 'next_modes': {},
 }
 
 

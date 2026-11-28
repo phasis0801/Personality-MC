@@ -1,6 +1,8 @@
 """Persistent observation/action supervisor shared by all eight modes."""
 import json
 import time
+from collections import deque
+from .runtime_policy import speed_config, input_delay, Repetition
 from .summon_stats import SummonStats
 
 from .types import Action, Wait, A, C, REPEAT_UI_DELAY, fast_summon_event, SUMMON_PURCHASE_EVENTS
@@ -10,11 +12,28 @@ from .vision import UNKNOWN_STATES, frame_distance
 
 class Engine:
     def __init__(self, planner, transport, detector, checkpoint, journal, stop,
-                 status=lambda *_: None, advisor=None, clock=time.monotonic, wall=time.time, summon_price=200):
+                 status=lambda *_: None, advisor=None, clock=time.monotonic, wall=time.time, summon_price=200, runtime=None, heartbeat=None):
         self.planner, self.transport, self.detector = planner, transport, detector
         self.checkpoint, self.journal, self.stop = checkpoint, journal, stop
         self.status, self.advisor, self.clock, self.wall = status, advisor, clock, wall
         self.summon_stats = SummonStats(clock, summon_price)
+        self.runtime=runtime or {}
+        self.heartbeat=heartbeat or (lambda:None)
+        self.speed=speed_config(self.runtime.get('mode_speeds'),planner.mode)
+        self.repetition=Repetition()
+        self.session_errors=0
+        self.verified_relaunches=0
+        self.game_relaunch_attempts=0
+        self.transition_reason=''
+        self._repeat_detected=False
+        self._screen_since=clock()
+        self._screen_reference=None
+        self._last_memory_check=-1e9
+        self._memory_high=0
+        self._last_memu_attempt=-1e9
+        self._memu_attempts=0
+        self._restart_requested=False
+        self._recent_actions=deque(maxlen=8)
         self.pending = None
         self.last_obs = None
         self.last_state = ''
@@ -45,11 +64,7 @@ class Engine:
         self._game_component_checked=False
 
     def _action_delay(self, action):
-        if fast_summon_event(action.event,action.data):
-            return REPEAT_UI_DELAY
-        if action.kind == 'commit' or action.data.get('server_response'):
-            return .7
-        return .25 if self.planner.mode == 'gem_register' else .5
+        return input_delay(action,self.speed)
 
     def _single_accessory_selection(self, action):
         return (self.planner.mode == 'accessory'
@@ -243,6 +258,8 @@ class Engine:
         if self.stop.is_set():
             raise InterruptedError('사용자 정지')
         action.delay = self._action_delay(action)
+        if action.data.get('gesture')=='swipe' and self.planner.mode in self.runtime.get('mode_speeds',{}):
+            action.data['duration']=self.speed['drag']
         if action.kind == 'commit' and not obs.local:
             raise RuntimeError('AI 단독 판단으로 최종 명령을 보낼 수 없습니다.')
         if self.planner.mode == 'gem_register' and action.data.get('gesture') == 'swipe':
@@ -259,6 +276,7 @@ class Engine:
         self._gem_return_signature = None
         self._gem_return_frames = 0
         self.planner.ctx['inputs'] = self.planner.ctx.get('inputs', 0) + 1
+        self._recent_actions.append({'action':action.name,'state':obs.state})
         self.journal.event('tap', action.name, xy=list(action.xy), kind_of_action=action.kind,
                            attempt=attempt, state=obs.state)
         self.tell(action.name + (f' · 재시도 {attempt}' if attempt > 1 else ''))
@@ -296,6 +314,7 @@ class Engine:
     def _finish(self, action, obs):
         self.journal.event('verified', action.name, destination=obs.state, facts=obs.facts)
         self.planner.completed(action, obs)
+        self._repeat_detected=self.repetition.record(action,obs)
         if action.event in SUMMON_PURCHASE_EVENTS:
             self._summon_receipt(obs,purchase=True)
         elif action.event=='summon_skip_clicked':
@@ -458,6 +477,8 @@ class Engine:
                          C('home','shop','summon_result','purchase_repeat'),max_attempts=1,timeout=5,data={'server_response':True})
                 self._send(action,obs)
                 self.recoveries+=1
+        if self.runtime.get('ai_recent_context') and hasattr(self.advisor,'set_history'):
+            self.advisor.set_history(list(self._recent_actions),list(getattr(self.journal,'frames',[])))
         # Known but stalled phases also need AI; restricting this to unknown made it useless.
         self.advisor.request(obs,self.planner.mode,self.planner.ctx.get('phase',''),
                              bool(self.pending and self.pending['action'].get('kind','commit')=='commit'))
@@ -477,6 +498,46 @@ class Engine:
             self.planner.ctx['soul_game_component']=component
             self._save(force=True)
             self.journal.event('recovery','영혼 조각: 정상 게임 화면에서 실행 정보 확인')
+
+    def _health_check(self,obs):
+        # Enable game restart only for the dedicated mode with verified
+        # recovery-to-shop semantics. Other workflows keep their transaction guard.
+        if self.planner.mode!='soul_auto' or not obs.local or obs.image is None:return False
+        threshold=int(self.runtime.get('freeze_seconds',0))
+        limit=int(self.runtime.get('memory_limit_mb',0))
+        component=self.planner.ctx.get('soul_game_component')
+        if not component or not (threshold or limit):return False
+        now=self.clock()
+        if self._screen_reference is None or frame_distance(self._screen_reference,obs.image)>2.0:
+            self._screen_reference=obs.image.copy();self._screen_since=now
+        frozen=(threshold>=60 and now-self._screen_since>=threshold and now-self.last_progress>=threshold)
+        # PSS monitoring is not a proof of a leak; restart only after three
+        # high readings and at a verified result screen with no pending purchase.
+        if now-self._last_memory_check>=120 and hasattr(self.transport,'game_pss_mb'):
+            self._last_memory_check=now
+            try:
+                pss=self.transport.game_pss_mb(component)
+                self._memory_high=self._memory_high+1 if pss is not None and limit>0 and pss>=limit else 0
+                if pss is not None:self.journal.event('health','게임 PSS %.0f MB'%pss)
+            except TransportUnavailable:self._memory_high=0
+        safe=(self.pending is None and obs.state=='summon_result' and obs.facts.get('soul_result') is True)
+        memory=(limit>0 and self._memory_high>=3 and safe)
+        if not (frozen or memory):return False
+        if obs.state in ('game_title','app_launcher','app_launcher_blank','network_error','network_connecting'):return False
+        if self._restart_requested or self.wall()-self.planner.ctx.get('health_restart_at',-1e9)<300:return False
+        restart=getattr(self.transport,'restart_verified_game',None)
+        if restart is None:return False
+        self.planner.ctx.update(health_restart_at=self.wall(),soul_relaunch_pending=True,
+                                launcher_entry_pending=True,launcher_last_wall=self.wall())
+        self._save(force=True)
+        self._restart_requested=True
+        self._memory_high=0
+        self.game_relaunch_attempts+=1
+        self.recoveries+=1
+        self.journal.event('recovery','게임 정지 재실행' if frozen else '게임 메모리 임계치 재실행')
+        try:restart(component)
+        except TransportUnavailable:self.journal.event('recovery','재실행 결과 미확인 · 화면 재검사')
+        return True
 
     def _blank_launcher(self,obs):
         c=self.planner.ctx
@@ -498,6 +559,7 @@ class Engine:
         self._network_attempts=0
         self._save(force=True)
         if component and launch:
+            self.game_relaunch_attempts+=1
             self.tell('미뮤 빈 홈 감지 · 확인된 게임 직접 재실행')
             self.journal.event('relaunch','빈 미뮤 홈 → 확인된 실행 정보로 NewSK 재실행')
             try:launch(component)
@@ -542,6 +604,7 @@ class Engine:
         self._save(force=True)  # Persist retry bound before touching the launcher.
         self.journal.event('relaunch','게임 종료 감지 → 확인된 NewSK 아이콘 실행',attempt=attempts+1)
         self.tell('NewSK 재실행 · 구매/등록 결과 미확인 기록은 유지')
+        self.game_relaunch_attempts+=1
         self.transport.tap(*xy)
         self.recoveries += 1
         return .5
@@ -591,6 +654,7 @@ class Engine:
         if obs.state=='app_launcher_blank' and self.planner.mode=='soul_auto':
             return self._blank_launcher(obs)
         self._remember_soul_game(obs)
+        if self._health_check(obs):return .5
         if obs.state == 'app_launcher':
             return self._launcher(obs)
         if obs.state == 'game_title':
@@ -611,7 +675,11 @@ class Engine:
                     c['soul_unverified']=c.get('soul_unverified',0)+1
                 self.pending=None
                 self._matches=self._source_frames=0
-                c.pop('soul_relaunch_pending',None)
+                relaunched=c.pop('soul_relaunch_pending',None)
+                self._restart_requested=False
+                self._screen_reference=None
+                if relaunched and self.verified_relaunches<self.game_relaunch_attempts:
+                    self.verified_relaunches+=1
                 c.update(phase='summon',summon_next='repeat')
                 self._save(force=True)
                 self.journal.event('recovery','영혼 조각: 메인 복귀 확인 · 새 소환상점 진입',
@@ -757,6 +825,13 @@ class Engine:
             self._summon_receipt(obs)
             self._save()
         if self.planner.mode in ('soul','soul_auto') and obs.local and obs.state in ('hero_inventory_full','hero_overflow','equipment_full'):
+            from .runtime_policy import next_mode
+            if self.pending is None and next_mode(self.runtime,self.planner.mode):
+                self.transition_reason='inventory_full'
+                self.finished=True
+                self._save(force=True)
+                self.tell('인벤토리 부족 확인 · 다음 작업 준비')
+                return .1
             return self._pause('단순 소환 반복: 인벤토리 부족 · 정리 후 F6',obs)
         # Do not wait for the normal inactivity timer when navigation keeps
         # completing the same step. This is advisory, and never overrides a commit.
@@ -769,11 +844,17 @@ class Engine:
             self._ai(obs)
             if self.pending is not None:
                 return .5
+        if self._repeat_detected and self.runtime and obs.local and self.pending is None:
+            self._repeat_detected=False
+            self.journal.event('watchdog','동일 명령 또는 A-B-A 반복 감지 · 화면 재검증')
+            if self.advisor and obs.image is not None:self._ai(obs)
+            if self.pending is not None:return .5
         result = self.planner.plan(obs)
         if isinstance(result, Wait):
             self._save()
             if result.completed:
                 self.finished = True
+                self.transition_reason='completed'
                 self.tell(result.reason)
                 return .1
             if obs.state in UNKNOWN_STATES or result.protected or self.clock()-self.last_progress>=10:
@@ -786,10 +867,12 @@ class Engine:
     def run(self):
         while not self.stop.is_set() and not self.finished:
             try:
+                self.heartbeat()
                 delay = self.step()
             except InterruptedError:
                 break
             except TransportUnavailable as e:
+                self.session_errors+=1
                 self.failures += 1
                 delay = min(10.0, .5 * 2 ** min(self.failures, 5))
                 self.tell('미뮤 재연결 대기: ' + str(e))
@@ -799,8 +882,17 @@ class Engine:
                 except InterruptedError:
                     break
                 except (TransportUnavailable, OSError):
-                    pass
+                    index=self.runtime.get('memu_index',-1)
+                    if (self.failures>=3 and isinstance(index,int) and index>=0 and
+                        self._memu_attempts<2 and self.clock()-self._last_memu_attempt>=60 and hasattr(self.transport,'recover_memu')):
+                        self._last_memu_attempt=self.clock();self._memu_attempts+=1
+                        try:
+                            if self.transport.recover_memu(index):
+                                self.recoveries+=1
+                                self.journal.event('recovery','지정 미뮤 인스턴스 재실행')
+                        except (TransportUnavailable,OSError):pass
             except Exception as e:
+                self.session_errors+=1
                 # Keep the observer alive; a programming/configuration problem is
                 # visible in diagnostics and never converted into a blind click.
                 delay = 2

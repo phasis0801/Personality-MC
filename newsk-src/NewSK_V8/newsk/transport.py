@@ -247,6 +247,34 @@ class Adb:
             raise TransportUnavailable('기존 게임 실행 정보 확인 실패')
         self.command('-s',self.device,'shell','am','start','-n',component,timeout=8)
 
+    def restart_verified_game(self,component):
+        if not self.valid_component(component):raise ValueError('게임 실행 정보 형식 오류')
+        package=component.split('/')[0]
+        if self.launcher_component(package)!=component:
+            raise TransportUnavailable('게임 재실행 대상 확인 실패')
+        if self.foreground_component().split('/')[0]!=package:
+            raise TransportUnavailable('현재 실행 중인 게임 확인 실패')
+        self.command('-s',self.device,'shell','am','force-stop',package,timeout=8)
+        self.open_verified_game(component)
+
+    def game_pss_mb(self,component):
+        if not self.valid_component(component):return None
+        package=component.split('/')[0]
+        raw=self.command('-s',self.device,'shell','dumpsys','meminfo',package,timeout=8).decode('utf8','replace')
+        m=re.search(r'\bTOTAL PSS:\s*([0-9,]+)',raw) or re.search(r'^\s*TOTAL\s+([0-9,]+)',raw,re.M)
+        return int(m.group(1).replace(',',''))/1024 if m else None
+
+    def recover_memu(self,index):
+        # Explicitly configured instance only, never stop/restart all VMs.
+        if os.name!='nt' or not isinstance(index,int) or not 0<=index<=999:return False
+        if not self.path or not self.device:return False
+        exe=Path(self.path).resolve().parent/'memuc.exe'
+        if not exe.is_file():return False
+        status=self._process([str(exe),'isvmrunning','-i',str(index)],10).decode('utf8','replace').strip().lower()
+        if status!='not running':return False
+        self._process([str(exe),'start','-i',str(index),'-t'],15)
+        return True
+
     def home_key(self):
         self.command('-s',self.device,'shell','input','keyevent','KEYCODE_HOME',timeout=5)
 

@@ -1,4 +1,5 @@
 import os
+import json
 from pathlib import Path
 from queue import Queue, Empty, Full
 import threading
@@ -16,6 +17,8 @@ from .storage import Checkpoint, DeviceLock, load_settings, save_settings
 from .transport import Adb
 from .types import MODES
 from .vision import Detector
+from .watchdog import Lease, RESUME
+from .runtime_policy import speed_config, next_mode, report, return_to_home
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,6 +35,8 @@ class App:
         self.keyboard = None
         self.closed = False
         self.busy = False
+        self.lease=Lease()
+        self.chain_seen=set()
         root.title(f'NewSK Ver.{__version__} — 상태 확인 · 자동 복구')
         root.geometry(f'800x{min(900,root.winfo_screenheight()-70)}')
         root.minsize(760, min(720,root.winfo_screenheight()-70))
@@ -53,6 +58,8 @@ class App:
         config = ttk.Frame(tabs, padding=12)
         tabs.add(task, text='작업')
         tabs.add(config, text='연결 · AI')
+        runtime_tab=ttk.Frame(tabs,padding=12)
+        tabs.add(runtime_tab,text='복구 · 속도 · 전환')
         self.mode = tk.StringVar(value=self.settings['mode'])
         self.radios = []
         for i, (key, title) in enumerate(MODES.items()):
@@ -162,11 +169,78 @@ class App:
         ttk.Checkbutton(config,text='단일 재시도 버튼이 있는 연결 오류 알림은 AI 확인 후 재시도',variable=self.ai_retry).grid(row=13,column=0,columnspan=3,sticky='w')
         ttk.Checkbutton(config,text='AI가 복구 행동 선택·실행 (뒤로 / 홈 / 알림 닫기 / 단계 재판단)',variable=self.ai_recovery).grid(row=14,column=0,columnspan=3,sticky='w')
         ttk.Label(config,wraplength=690,text='게임 화면을 메인 API로 전송합니다. 메인 실패 시 설정한 서브에도 전송할 수 있습니다.').grid(row=15,column=0,columnspan=3,sticky='w')
+        tests=ttk.Frame(config)
+        tests.grid(row=16,column=0,columnspan=3,sticky='w',pady=5)
+        self.api_main_test=ttk.Button(tests,text='메인 API 테스트',command=lambda:self.test_api(False))
+        self.api_main_test.pack(side='left')
+        self.api_sub_test=ttk.Button(tests,text='서브 API 테스트',command=lambda:self.test_api(True))
+        self.api_sub_test.pack(side='left',padx=6)
+        self.runtime_controls=[]
+        self.watchdog_enabled=tk.BooleanVar(value=self.settings['watchdog_enabled'])
+        self.freeze_seconds=tk.StringVar(value=str(self.settings['freeze_seconds']))
+        self.memory_limit_mb=tk.StringVar(value=str(self.settings['memory_limit_mb']))
+        self.memu_index=tk.StringVar(value=str(self.settings['memu_index']))
+        self.ai_recent_context=tk.BooleanVar(value=self.settings['ai_recent_context'])
+        runtime_tab.columnconfigure(1,weight=1)
+        def entry(label,var,row,hint):
+            ttk.Label(runtime_tab,text=label).grid(row=row,column=0,sticky='w',pady=3)
+            widget=ttk.Entry(runtime_tab,textvariable=var,width=10)
+            widget.grid(row=row,column=1,sticky='w',padx=5)
+            self.runtime_controls.append(widget)
+            ttk.Label(runtime_tab,text=hint,wraplength=350).grid(row=row,column=2,sticky='w')
+        def check(label,var,row):
+            widget=ttk.Checkbutton(runtime_tab,text=label,variable=var)
+            widget.grid(row=row,column=0,columnspan=3,sticky='w',pady=3)
+            self.runtime_controls.append(widget)
+        check('독립 워치독: 실행 중 매크로 정지/종료 자동 복구 (최대 2회)',self.watchdog_enabled,0)
+        entry('12번 게임 정체 시간(초)',self.freeze_seconds,1,'0=해제, 최소 60초 · 기본 180초')
+        entry('12번 게임 PSS 한도(MB)',self.memory_limit_mb,2,'0=기록만 · 3회 초과 후 안전 시점 재실행')
+        entry('미뮤 인스턴스 번호',self.memu_index,3,'-1=해제 · 멀티 미뮤 번호와 ADB 주소를 직접 확인')
+        check('AI 진단에 최근 명령 및 게임 화면 최대 2장 추가',self.ai_recent_context,4)
+        ttk.Separator(runtime_tab).grid(row=5,column=0,columnspan=3,sticky='ew',pady=5)
+        self.speed_mode=tk.StringVar(value=self.mode.get())
+        self.speed_general=tk.StringVar()
+        self.speed_server=tk.StringVar()
+        self.speed_drag=tk.StringVar()
+        self.speed_adaptive=tk.BooleanVar()
+        self.chain_next=tk.StringVar()
+        ttk.Label(runtime_tab,text='설정 대상 기능').grid(row=6,column=0,sticky='w')
+        self.speed_mode_box=ttk.Combobox(runtime_tab,textvariable=self.speed_mode,values=tuple(MODES),state='readonly',width=18)
+        self.speed_mode_box.grid(row=6,column=1,sticky='w')
+        self.speed_mode_box.bind('<<ComboboxSelected>>',lambda _:self.load_mode_options())
+        entry('일반 입력(초)',self.speed_general,7,'0.05~5초')
+        entry('서버 입력(초)',self.speed_server,8,'0.05~10초')
+        entry('드래그(ms)',self.speed_drag,9,'100~1000ms')
+        check('명확한 화면 전환은 0.05초부터 검사 (적응형)',self.speed_adaptive,10)
+        ttk.Label(runtime_tab,text='완료/확인된 공간 부족 후').grid(row=11,column=0,sticky='w')
+        self.chain_box=ttk.Combobox(runtime_tab,textvariable=self.chain_next,values=('',*MODES),state='readonly',width=18)
+        self.chain_box.grid(row=11,column=1,sticky='w')
+        ttk.Label(runtime_tab,text='빈칸: 종료 · 2/8번은 직접 화면 진입 필요',wraplength=300).grid(row=11,column=2,sticky='w')
+        self.mode_options_save=ttk.Button(runtime_tab,text='기능별 설정 저장',command=self.save_mode_options)
+        self.mode_options_save.grid(row=12,column=0,columnspan=2,sticky='w',pady=4)
+        self.runtime_controls.append(self.mode_options_save)
+        self.load_mode_options()
+        self.login_id=tk.StringVar()
+        self.login_password=tk.StringVar()
+        try:
+            login=json.loads(self.key_store.load('game_login') or '{}')
+            self.login_id.set(login.get('id',''));self.login_password.set(login.get('password',''))
+        except Exception:self.post('log','게임 로그인 정보 읽기 실패')
+        ttk.Separator(runtime_tab).grid(row=13,column=0,columnspan=3,sticky='ew',pady=5)
+        ttk.Label(runtime_tab,text='게임 로그인 정보 (암호화 저장만 · 화면 미확인)').grid(row=14,column=0,columnspan=3,sticky='w')
+        entry('아이디',self.login_id,15,'자동 입력은 아직 미지원')
+        ttk.Label(runtime_tab,text='비밀번호').grid(row=16,column=0,sticky='w')
+        pw=ttk.Entry(runtime_tab,textvariable=self.login_password,show='●')
+        pw.grid(row=16,column=1,sticky='w')
+        self.runtime_controls.append(pw)
+        save_login=ttk.Button(runtime_tab,text='저장/빈칸으로 삭제',command=self.save_login)
+        save_login.grid(row=16,column=2,sticky='w')
+        self.runtime_controls.append(save_login)
         controls = ttk.Frame(wrap)
         controls.pack(fill='x', pady=12)
         self.start_button = ttk.Button(controls, text='시작 / 재개 F6', command=self.start)
         self.start_button.pack(side='left', fill='x', expand=True, padx=(0, 5))
-        ttk.Button(controls, text='정지 F7', command=self.stop.set).pack(side='left', fill='x', expand=True, padx=5)
+        ttk.Button(controls, text='정지 F7', command=self.stop_work).pack(side='left', fill='x', expand=True, padx=5)
         self.reset_button = ttk.Button(controls, text='진행 초기화', command=self.reset_progress)
         self.reset_button.pack(side='left', padx=(5, 0))
         self.status = ttk.Label(wrap, text='준비 · 미뮤 게임 화면을 켜고 기능을 선택하세요.', style='Status.TLabel', wraplength=660)
@@ -191,12 +265,12 @@ class App:
         ttk.Label(footer, text='F12 종료').pack(side='right')
         root.protocol('WM_DELETE_WINDOW', self.quit)
         root.bind('<F6>', lambda _: self.start())
-        root.bind('<F7>', lambda _: self.stop.set())
+        root.bind('<F7>', lambda _: self.stop_work())
         root.bind('<F12>', lambda _: self.quit())
         try:
             import keyboard
             keyboard.add_hotkey('f6', lambda: self.post('start', None))
-            keyboard.add_hotkey('f7', self.stop.set)
+            keyboard.add_hotkey('f7', self.stop_work)
             keyboard.add_hotkey('f12', lambda: self.post('quit', None))
             self.keyboard = keyboard
         except Exception:
@@ -204,6 +278,9 @@ class App:
         self.post('log', '기존 V7 매크로는 종료하고 실행하세요. Ver.8끼리는 같은 기기 중복 실행을 막습니다.')
         root.after(100, self.tick)
         root.after(1500, self.check_update)
+        if os.environ.get(RESUME)=='1':
+            self.post('log','독립 워치독 복구 · 기존 작업 자동 재개')
+            root.after(1200,self.start)
 
     def check_update(self):
         def check():
@@ -244,6 +321,64 @@ class App:
             except Full:
                 pass
 
+    def stop_work(self):
+        self.stop.set()
+        try:self.lease.disarm()
+        except OSError:pass
+
+    def load_mode_options(self):
+        mode=self.speed_mode.get()
+        values=speed_config(self.settings.get('mode_speeds'),mode)
+        self.speed_general.set(str(values['general']))
+        self.speed_server.set(str(values['server']))
+        self.speed_drag.set(str(values['drag']))
+        self.speed_adaptive.set(values['adaptive'])
+        self.chain_next.set(next_mode(self.settings,mode))
+
+    def save_mode_options(self):
+        try:
+            mode=self.speed_mode.get()
+            speed=speed_config({mode:dict(general=self.speed_general.get(),server=self.speed_server.get(),
+                                         drag=self.speed_drag.get(),adaptive=self.speed_adaptive.get())},mode)
+            speeds=dict(self.settings.get('mode_speeds',{}));speeds[mode]=speed
+            nxt=self.chain_next.get()
+            if nxt in ('soul','sweep') or nxt==mode:
+                raise ValueError('같은 기능 또는 2/8번은 자동 전환 대상이 될 수 없습니다.')
+            chain=dict(self.settings.get('next_modes',{}));chain[mode]=nxt
+            self.settings.update(mode_speeds=speeds,next_modes=chain)
+            save_settings(ROOT,self.settings)
+            self.post('log',MODES[mode]+' 속도/전환 설정 저장')
+        except Exception as exc:self.post('status',str(exc))
+
+    def save_login(self):
+        try:
+            user=self.login_id.get().strip();pw=self.login_password.get()
+            if not user and not pw:self.key_store.delete('game_login')
+            elif not user or not pw:raise ValueError('아이디와 비밀번호를 모두 입력하세요.')
+            else:self.key_store.save('game_login',json.dumps({'id':user,'password':pw},ensure_ascii=False))
+            self.post('log','게임 로그인 정보 암호화 저장/삭제 완료 · 자동 입력은 화면 검증 후 지원')
+        except Exception:self.post('status','로그인 정보 저장 실패 · 두 입력란과 Windows 저장 환경 확인')
+
+    def test_api(self,sub):
+        if self.busy:return
+        provider=(self.sub_provider if sub else self.provider).get()
+        key=(self.sub_key if sub else self.key).get().strip()
+        model=(self.sub_model if sub else self.model).get().strip()
+        if provider not in PROVIDERS or not key:
+            self.post('status','API 플랫폼/키를 입력하세요.');return
+        self.busy=True
+        label='서브' if sub else '메인'
+        def work():
+            try:
+                advisor=Advisor(key=key,model=model,provider=provider)
+                advisor.test_connection()
+                self.post('status',label+' API 연결 및 이미지/JSON 응답 정상')
+            except Exception as err:
+                code=getattr(err,'code',None)
+                self.post('status',label+' API 테스트 실패: '+('HTTP '+str(code) if code else type(err).__name__))
+            finally:self.post('idle',None)
+        self.worker=threading.Thread(target=work,daemon=True);self.worker.start()
+
     def options(self):
         self.flush_keys()
         values = dict(self.settings, mode=self.mode.get(), adb_path=self.adb_path.get().strip('" '),
@@ -262,6 +397,15 @@ class App:
             raise ValueError('판매 등급을 5 또는 6으로 선택하세요.')
         if not 1 <= values['ai_max_per_hour'] <= 60:
             raise ValueError('AI 호출 한도는 1~60 사이여야 합니다.')
+        values.update(watchdog_enabled=self.watchdog_enabled.get(),freeze_seconds=int(self.freeze_seconds.get()),
+                      memory_limit_mb=int(self.memory_limit_mb.get()),memu_index=int(self.memu_index.get()),
+                      ai_recent_context=self.ai_recent_context.get())
+        if values['freeze_seconds']!=0 and not 60<=values['freeze_seconds']<=3600:
+            raise ValueError('정체 시간은 0 또는 60~3600초')
+        if not 0<=values['memory_limit_mb']<=32768 or not -1<=values['memu_index']<=999:
+            raise ValueError('메모리 한도 또는 미뮤 인스턴스 번호 범위 확인')
+        if values['memu_index']>=0 and not values['device']:
+            raise ValueError('미뮤 자동 시작 사용 시 ADB 주소를 직접 지정하세요.')
         save_settings(ROOT, values)
         self.settings = values
         return values
@@ -374,7 +518,7 @@ class App:
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
 
-    def start(self):
+    def start(self,chain=False):
         if self.busy:
             return
         try:
@@ -385,9 +529,14 @@ class App:
         key = self.key.get().strip()
         sub_key=self.sub_key.get().strip() if cfg['ai_sub_provider'] else ''
         secrets=(key,sub_key,*self.provider_keys.values())
+        if not chain:self.chain_seen=set()
+        self.chain_seen.add(cfg['mode'])
         self.busy = True
         self.stop.clear()
         self.engine = None
+        try:self.lease.arm(cfg['watchdog_enabled'])
+        except OSError:
+            self.post('log','워치독 기록 실패 · 일반 실행')
 
         def work():
             journal = None
@@ -395,7 +544,17 @@ class App:
                 journal = Journal(ROOT, cfg['mode'], lambda text: self.post('log', text), secrets)
                 self.journal = journal
                 adb = Adb(self.stop, lambda text: journal.event('connection', text), cfg['adb_path'], cfg['device'])
-                serial = adb.connect()
+                try:serial = adb.connect()
+                except Exception:
+                    if self.stop.is_set() or cfg['memu_index']<0 or not adb.recover_memu(cfg['memu_index']):raise
+                    journal.event('recovery','미뮤 종료 상태 확인 · 지정 인스턴스 시작')
+                    deadline=time.monotonic()+120
+                    while True:
+                        self.lease.beat()
+                        if self.stop.wait(3):raise InterruptedError('사용자 정지')
+                        try:serial=adb.connect();break
+                        except Exception:
+                            if time.monotonic()>=deadline:raise
                 self.post('connected', (adb.path, serial))
                 with DeviceLock(serial):
                     planner = Planner(cfg['mode'], cfg['gear_limit'], cfg['gem_limit'], fast=cfg['fast_summon'])
@@ -406,7 +565,7 @@ class App:
                                       sub_provider=cfg['ai_sub_provider'],sub_model=cfg['ai_sub_model'],sub_key=sub_key)
                     engine = Engine(planner, adb, Detector(), checkpoint, journal, self.stop,
                                     lambda text: self.post('status', text), advisor,
-                                    summon_price=cfg['summon_price'])
+                                    summon_price=cfg['summon_price'],runtime=cfg,heartbeat=self.lease.beat)
                     engine.restore()
                     self.engine = engine
                     journal.event('ai', f'AI 화면 판단 {"ON" if cfg["ai_enabled"] else "OFF"} · 자동 복구 {"ON" if cfg["ai_recovery"] else "OFF"} · API 키 {"설정됨" if key else "없음"}')
@@ -414,11 +573,23 @@ class App:
                     if cfg['ai_enabled'] and not key and not advisor.sub_ready:
                         journal.event('ai', 'API 키가 없어 로컬 복구만 사용합니다.')
                     engine.run()
+                    try:
+                        path,data=report(engine,ROOT)
+                        journal.event('report',f"작업 보고서: {path} · 가동 {data['seconds']:.0f}초 · 소환 {data['summons']}회 · 오류 {data['errors']}회")
+                    except OSError:journal.event('report','작업 보고서 저장 실패')
+                    nxt=next_mode(cfg,engine.planner.mode)
+                    if (nxt and nxt not in self.chain_seen and nxt not in ('soul','sweep') and
+                        engine.finished and engine.transition_reason and not self.stop.is_set() and engine.pending is None):
+                        if return_to_home(engine):
+                            self.post('chain',nxt)
+                        else:journal.event('recovery','자동 전환 보류 · 메인 화면 또는 결과 확인 필요')
             except InterruptedError:
                 self.post('status', '정지')
             except Exception as e:
                 self.post('status', '시작 확인 필요: ' + str(e))
             finally:
+                try:self.lease.disarm()
+                except OSError:pass
                 if journal:
                     journal.close()
                 self.post('idle', None)
@@ -495,8 +666,15 @@ class App:
                 self.device.set(value[1])
                 self.settings.update(adb_path=value[0], device=value[1])
                 save_settings(ROOT, self.settings)
+            elif kind == 'chain':
+                self.chain_pending=value
             elif kind == 'idle':
                 self.busy = False
+                nxt=getattr(self,'chain_pending','')
+                self.chain_pending=''
+                if nxt and not self.stop.is_set():
+                    self.mode.set(nxt)
+                    self.root.after(200,lambda:self.start(chain=True) if not self.stop.is_set() else None)
             elif kind == 'start':
                 self.start()
             elif kind == 'quit':
@@ -513,6 +691,10 @@ class App:
         for widget in (self.sub_key_box,self.sub_model_box,self.sub_save,self.sub_delete):
             widget.configure(state=sub_state)
         self.summon_price_box.configure(state=state)
+        for widget in self.runtime_controls+[self.api_main_test,self.api_sub_test]:
+            widget.configure(state=state)
+        for widget in (self.speed_mode_box,self.chain_box):
+            widget.configure(state='disabled' if self.busy else 'readonly')
         if self.engine and self.engine.planner.mode in ('hero','soul','exclusive','accessory','gear','gem','soul_auto'):
             stats=self.engine.summon_stats.snapshot()
             rate='측정 중' if stats['rate'] is None else f"{stats['rate']:.1f}회/분"
@@ -538,7 +720,7 @@ class App:
     def quit(self):
         self.save_sub_settings()
         self.closed = True
-        self.stop.set()
+        self.stop_work()
         if self.keyboard:
             try:
                 self.keyboard.unhook_all_hotkeys()

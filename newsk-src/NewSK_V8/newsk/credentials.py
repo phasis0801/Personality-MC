@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import tempfile
 
-PROVIDERS = ('gemini', 'openai', 'github', 'sub_gemini', 'sub_openai')
+PROVIDERS = ('gemini', 'openai', 'github', 'sub_gemini', 'sub_openai', 'game_login')
 
 
 def dpapi(data, decrypt=False):
