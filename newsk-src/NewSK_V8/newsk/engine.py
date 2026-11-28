@@ -539,9 +539,34 @@ class Engine:
         except TransportUnavailable:self.journal.event('recovery','재실행 결과 미확인 · 화면 재검사')
         return True
 
+    def _launcher_panel(self,obs):
+        c=self.planner.ctx
+        if not obs.local:return .5
+        # This is a positively identified launcher panel, not an arbitrary
+        # unknown screen. Persist one close intent per exit/recovery episode.
+        if not c.get('launcher_panel_closed_v8135'):
+            c.update(launcher_panel_closed_v8135=True,launcher_panel_closed_at=self.wall(),
+                     soul_relaunch_pending=True,launcher_entry_pending=True)
+            c.setdefault('launcher_last_wall',self.wall()-30)
+            self._save(force=True)
+            self.tell('미뮤 하단 패널 닫기 1회 · 게임 재실행 준비')
+            self.journal.event('recovery','미뮤 하단 X 1회 터치',xy=[1214,637])
+            self.transport.tap(1214,637)
+            return .5
+        if self.wall()-c.get('launcher_panel_closed_at',self.wall())<2:return .5
+        # If the panel is slow to disappear, do not click X again. Use the
+        # same verified launch path with the existing bounded attempt count.
+        return self._blank_launcher(obs)
+
     def _blank_launcher(self,obs):
         c=self.planner.ctx
-        if not obs.local or self.stable<2:return .5
+        if not obs.local:return .5
+        # Preserve the exit evidence even if a launcher panel appears before
+        # a second identical frame can be captured.
+        if not c.get('soul_relaunch_pending'):
+            c['soul_relaunch_pending']=True
+            self._save(force=True)
+        if self.stable<2:return .5
         if c.get('launcher_attempts',0)>=2:
             return self._pause('미뮤 빈 홈에서 게임 재실행 2회 실패 · 직접 확인 후 F6',obs)
         if self.wall()-c.get('launcher_last_wall',-1e9)<30:return .5
@@ -651,6 +676,8 @@ class Engine:
             if remaining > 0:
                 return min(.20, remaining)
         obs = self._observe()
+        if obs.state=='app_launcher_panel' and self.planner.mode=='soul_auto':
+            return self._launcher_panel(obs)
         if obs.state=='app_launcher_blank' and self.planner.mode=='soul_auto':
             return self._blank_launcher(obs)
         self._remember_soul_game(obs)
@@ -685,7 +712,8 @@ class Engine:
                 if relaunched and self.verified_relaunches<self.game_relaunch_attempts:
                     self.verified_relaunches+=1
                 for key in ('launcher_attempts','launcher_last_wall','launcher_entry_pending',
-                            'launcher_entry_tapped','title_taps_v813','title_last_wall'):
+                            'launcher_entry_tapped','title_taps_v813','title_last_wall',
+                            'launcher_panel_closed_v8135','launcher_panel_closed_at'):
                     c.pop(key,None)
                 self._entry_previous=None
                 self._entry_frames=0
@@ -699,6 +727,13 @@ class Engine:
                                    '영혼 조각: 소환상점 직접 복귀 확인 · 새 소환 진입' if shop else
                                    '영혼 조각: 메인 복귀 확인 · 새 소환상점 진입',
                                    previous_purchase_unverified=uncertain)
+        if (self.planner.mode=='soul_auto' and obs.local and self.stable>=2 and
+            (obs.state=='summon_result' and obs.facts.get('soul_result') is True or
+             obs.state in ('purchase_first','purchase_repeat') and obs.facts.get('soul_purchase') is True)):
+            c=self.planner.ctx
+            if c.pop('launcher_panel_closed_v8135',None):
+                c.pop('launcher_panel_closed_at',None)
+                self._save(force=True)
         if self._health_check(obs):return .5
         if obs.local and obs.state not in UNKNOWN_STATES and obs.state not in ('network_error','network_connecting') and self.stable >= 2:
             if self.planner.ctx.pop('title_taps_v813',None) is not None:

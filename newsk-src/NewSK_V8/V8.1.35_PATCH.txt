@@ -1,0 +1,2 @@
+NewSK V8.1.35
+Fix actual 01:59:28 diagnostic: MEmu transitions from blank wallpaper to search bar + bottom panel with X. Identify fixed wallpaper/search/close/corner regions, click X (1214,637) exactly once per episode, persist close intent before input, then launch saved verified game component even if panel remains. Preserve relaunch evidence from first blank frame and pending purchase protections; verified home/shop recovery returns to soul shard summons. No live MEmu validation.
