@@ -1,0 +1,2 @@
+NewSK V8.1.37
+Two accessory diagnostics: shared temporary-storage overflow prompt was handled for heroes only. All four equipment modes now choose No and enter existing sell flow, reset sale selection stage, preserve rejection accounting. All summon modes: if first repeat click is ignored, allow one early reversible retry after 0.45s only after two local observations of identical result identity. Existing fallback timeout stays; no blind purchase or commit retry. Five regression tests. Live MEmu input acceptance timing not yet verified.

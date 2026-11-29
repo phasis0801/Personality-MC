@@ -269,6 +269,9 @@ class Engine:
         pending = {'action': action.dump(), 'attempt': attempt,
                    'sent_wall': self.wall(), '_sent': self.clock(),
                    'source_fingerprint': obs.fingerprint}
+        if action.event=='repeat_opened':
+            # Require the same result identity before a faster reversible retry.
+            pending['repeat_result_token']=obs.facts.get('result_token','')
         # A durable intent MUST exist before the first touch. If writing fails,
         # the touch is not sent. No process restart can silently repeat a commit.
         self.checkpoint.save(self.planner.ctx, pending)
@@ -866,6 +869,20 @@ class Engine:
                 self.recoveries+=1
                 self._save(force=True)
                 return .02
+            # The result button can be visible before accepting input. Avoid
+            # wasting two seconds if the first repeat touch was ignored.
+            # Only one early retry, only on two local observations of the
+            # identical result; never accelerate a purchase commit or dialog.
+            if (action.event=='repeat_opened' and action.kind=='navigation'
+                    and self.pending['attempt']==1 and source and self._source_frames>=2
+                    and elapsed>=.45 and elapsed<action.timeout
+                    and self.pending.get('repeat_result_token')
+                    and obs.facts.get('result_token')==self.pending['repeat_result_token']
+                    and action.max_attempts>=2):
+                self.journal.event('recovery','한번 더 첫 입력 미반영 · 동일 소환 결과 확인 후 빠른 재시도')
+                self.recoveries+=1
+                self._send(action,obs,2)
+                return action.delay
             if elapsed < action.timeout:
                 if fast_summon_event(action.event,action.data):
                     return REPEAT_UI_DELAY

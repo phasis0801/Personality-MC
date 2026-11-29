@@ -97,6 +97,13 @@ class Planner:
             return at('인벤토리 가득 참: 뽑기 스킵 → 영웅 정리',520,594,obs,
                       C('summon_result','shop','purchase_first','purchase_repeat','home','hero'),
                       event='summon_skipped')
+        # This two-button temporary-storage prompt is shared by hero and
+        # equipment draws. "hero_overflow" is a historical detector name.
+        if s=='hero_overflow' and self.mode in EQUIPMENT:
+            self.ctx.update(phase='sell',armed='',summon_next='repeat',accessory_stage=0,sale_batches=0)
+            return at('임시보관함 이동 거절 → 장비 정리',520,594,obs,
+                      C('summon_result','shop','purchase_first','purchase_repeat','home','equipment'),
+                      event='summon_skipped',max_attempts=1)
         if s=='equipment_full' and self.mode in EQUIPMENT:
             self.ctx.update(phase='sell',armed='',summon_next='repeat',accessory_stage=0,sale_batches=0)
             return at('인벤토리 가득 참: 뽑기 스킵 → 장비 정리',640,565,obs,
