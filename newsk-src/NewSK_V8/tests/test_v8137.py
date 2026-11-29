@@ -47,7 +47,7 @@ class AccessoryOverflowTests(unittest.TestCase):
         self.assertEqual(p.plan(Observation('hero_overflow')).xy,(520,562))
         self.assertEqual(p.ctx['phase'],'strength')
 
-    def test_fast_repeat_retry_for_unchanged_result_only(self):
+    def test_repeat_never_automatically_reclicked(self):
         for mode in ('hero','soul','exclusive','accessory','gear','gem','soul_auto'):
             with self.subTest(mode=mode):
                 h=self.harness(mode)
@@ -55,18 +55,11 @@ class AccessoryOverflowTests(unittest.TestCase):
                 if mode=='soul_auto':f['soul_result']=True
                 h.step('summon_result',**f)
                 h.step('summon_result',.2,**f)
-                self.assertEqual(h.transport.taps,[(150,672)])
                 h.step('summon_result',.3,**f)
-                self.assertEqual(h.transport.taps,[(150,672),(150,672)])
-                h.step('summon_result',.6,**f)
-                self.assertEqual(len(h.transport.taps),2)
-                purchase={'soul_purchase':True} if mode=='soul_auto' else {}
-                h.step('purchase_repeat',.1,**purchase)
-                h.step('purchase_repeat',.1,**purchase)
-                self.assertEqual(h.transport.taps[-1],(760,621))
-                for _ in range(3):h.step('purchase_repeat',.6,**purchase)
-                self.assertEqual(h.transport.taps.count((760,621)),1)
-
+                self.assertEqual(h.transport.taps,[(150,672)])
+                h.step('summon_result',4,**f)
+                self.assertEqual(h.transport.taps,[(150,672)])
+                self.assertIsNotNone(h.e.pending)
     def test_changed_or_unidentified_result_not_fast_retried(self):
         for token in ('different',''):
             h=self.harness('accessory')

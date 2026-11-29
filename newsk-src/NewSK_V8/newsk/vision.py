@@ -6,6 +6,7 @@ from .types import Observation
 from . import advanced_vision as av
 from .title_screen import is_title_screen
 from .launcher_blank import blank_launcher, launcher_panel, launcher_search
+from .summon_slots import parse_slots
 
 UNKNOWN_STATES = {'unknown', 'alert'}
 
@@ -156,5 +157,9 @@ class Detector:
             state = 'summon_result'
             if mode=='soul_auto':
                 facts['soul_result']=has('soul_repeat')
+            facts['slot_state']=parse_slots(img,soul=mode in ('soul','soul_auto') and has('soul_repeat'))
+        if state=='purchase_repeat':
+            # The modal occludes the number. Use the receipt from opening it.
+            facts['slot_guard']=True
         av.enrich(img, state, facts, mode)
         return Observation(state, facts, fingerprint(img), img, found)

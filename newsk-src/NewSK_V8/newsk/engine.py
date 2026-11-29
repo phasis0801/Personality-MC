@@ -231,8 +231,10 @@ class Engine:
             if restored.name == '강화 등급 선택창 열기' and restored.kind != 'commit':
                 restored.xy = (567,150)
                 pending['attempt'] = 1
-            if restored.event == 'repeat_opened' and self.planner.mode!='soul_auto':
-                restored.source = C('summon_result')
+            if restored.event == 'repeat_opened':
+                restored.max_attempts=1
+                if self.planner.mode!='soul_auto':
+                    restored.source = C('summon_result')
             pending['action']=restored.dump()
             self.pending = pending
             age = max(0, min(3600, self.wall() - pending.get('sent_wall', self.wall())))
@@ -270,7 +272,8 @@ class Engine:
                    'sent_wall': self.wall(), '_sent': self.clock(),
                    'source_fingerprint': obs.fingerprint}
         if action.event=='repeat_opened':
-            # Require the same result identity before a faster reversible retry.
+            # A repeated-button touch is one-shot, including restored actions.
+            if attempt!=1:raise RuntimeError('한번 더 중복 터치 차단')
             pending['repeat_result_token']=obs.facts.get('result_token','')
         # A durable intent MUST exist before the first touch. If writing fails,
         # the touch is not sent. No process restart can silently repeat a commit.
@@ -869,24 +872,23 @@ class Engine:
                 self.recoveries+=1
                 self._save(force=True)
                 return .02
-            # The result button can be visible before accepting input. Avoid
-            # wasting two seconds if the first repeat touch was ignored.
-            # Only one early retry, only on two local observations of the
-            # identical result; never accelerate a purchase commit or dialog.
-            if (action.event=='repeat_opened' and action.kind=='navigation'
-                    and self.pending['attempt']==1 and source and self._source_frames>=2
-                    and elapsed>=.45 and elapsed<action.timeout
-                    and self.pending.get('repeat_result_token')
-                    and obs.facts.get('result_token')==self.pending['repeat_result_token']
-                    and action.max_attempts>=2):
-                self.journal.event('recovery','한번 더 첫 입력 미반영 · 동일 소환 결과 확인 후 빠른 재시도')
-                self.recoveries+=1
-                self._send(action,obs,2)
-                return action.delay
+            if (action.event=='repeat_opened' and obs.local and obs.state=='summon_result'
+                    and obs.facts.get('slot_state')=='low'):
+                # Old checkpoint may have tapped repeat despite insufficient room.
+                # Do not authorize a purchase even if the modal appears later.
+                self.planner.ctx.pop('slot_clearance_v8138',None)
+                self.pending=None
+                self._matches=self._source_frames=0
+                self._save(force=True)
+                return .05
             if elapsed < action.timeout:
                 if fast_summon_event(action.event,action.data):
                     return REPEAT_UI_DELAY
                 return .08 if self.planner.mode == 'gem_register' else .12
+            if action.event in ('repeat_opened','slot_dialog_cancel'):
+                # A delayed dialog may still open. Preserve the intent and
+                # pause instead of clicking twice or allowing AI to replay it.
+                return self._pause('소환 버튼 1회 입력 후 화면 전환 미확인 · 중복 클릭 금지 · 화면 확인 후 F6',obs)
             if action.event=='strength_five_off':
                 return self._pause('5성 재료 체크 해제 미확인 · 중복 클릭 금지 · 화면 확인 후 F6',obs)
             if action.event=='gem_material_selected':
@@ -948,6 +950,11 @@ class Engine:
         result = self.planner.plan(obs)
         if isinstance(result, Wait):
             self._save()
+            if result.reason.startswith('잔여 슬롯 판독 대기'):
+                self.tell(result.reason)
+                if self.clock()-self.last_progress>=5:
+                    return self._pause('잔여 슬롯 판독 실패 · 숫자 확인 후 F6 · 구매 안 함',obs)
+                return .05
             if result.completed:
                 self.finished = True
                 self.transition_reason='completed'

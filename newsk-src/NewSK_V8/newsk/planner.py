@@ -48,6 +48,9 @@ class Planner:
             return workflows.prepare_scroll(self, workflows.breakthrough(self, obs))
         if s == 'network_error':
             return A('서버 연결 재시도', 760, 562, obs, C('summon_result','purchase_repeat','shop','home'), timeout=5)
+        if self.mode in ('hero','soul','soul_auto',*EQUIPMENT):
+            guard=self.summon_capacity_guard(obs)
+            if guard is not None:return guard
         if self.mode == 'soul_auto':
             return self.soul_auto(obs)
         if self.mode == 'register':
@@ -79,6 +82,35 @@ class Planner:
         if self.mode == 'hero':
             return self.hero(obs)
         return self.equipment(obs)
+
+    def summon_capacity_guard(self,obs):
+        s,f,c=obs.state,obs.facts,self.ctx
+        active=self.mode in ('soul','soul_auto') or c.get('phase') in ('auto','summon','return')
+        if not active:return None
+        if s=='summon_result' and 'slot_state' in f:
+            state=f['slot_state']
+            c.pop('slot_clearance_v8138',None)
+            if state=='low':
+                c['capacity_stop_v8138']=True
+                if self.mode in ('soul','soul_auto'):
+                    return Wait('소환 중단: 잔여 슬롯 11칸 이하 · 인벤토리 정리 필요',completed=True)
+                c.update(phase='strength' if self.mode=='hero' else 'sell',
+                         armed='',summon_next='repeat',accessory_stage=0,sale_batches=0)
+                return at('잔여 슬롯 11칸 이하 · 소환 종료 후 정리',1130,697,obs,C('shop'),max_attempts=1)
+            if state not in ('high','mail'):
+                return Wait('잔여 슬롯 판독 대기 · 추가 구매 금지',protected=True)
+            c['slot_clearance_v8138']=state
+            c.pop('capacity_stop_v8138',None)
+        if s=='purchase_repeat' and f.get('slot_guard') and c.get('slot_clearance_v8138') not in ('high','mail','first'):
+            # A restored/externally opened dialog does not prove room for 11.
+            # Close it once and re-read the underlying result, not a blind buy.
+            return at('잔여 슬롯 미확인 구매창 취소',520,653,obs,C('summon_result','shop','home'),
+                      event='slot_dialog_cancel',max_attempts=1,timeout=3)
+        if s in ('purchase_first','purchase_repeat'):
+            c.pop('slot_clearance_v8138',None)
+        if s=='home':
+            c.pop('slot_clearance_v8138',None)
+        return None
 
     def inventory_guard(self, obs):
         """All inventory-consuming summons share the same rejected-first-purchase exit.
@@ -124,6 +156,7 @@ class Planner:
                 return at('영웅 소환 탭 선택',744,143,obs,C('shop',tab=0))
             if f.get('offer_soul_auto') is not True:
                 return Wait('영혼의 조각 소환 상품 인식 대기 · 다른 상품 구매 금지',protected=True)
+            self.ctx['slot_clearance_v8138']='first'
             return A('영혼의 조각 소환 상품 열기',830,535,obs,
                      C('purchase_first',soul_purchase=True),C('purchase_repeat',soul_purchase=True),
                      timeout=5,max_attempts=2)
@@ -145,7 +178,7 @@ class Planner:
                 return at('다른 소환 결과 닫기',1130,697,obs,C('shop','home'),max_attempts=1)
             action=at('영혼 조각 한번 더',150,704,obs,
                       C('purchase_repeat',soul_purchase=True),C('purchase_first',soul_purchase=True),
-                      timeout=3,event='repeat_opened')
+                      timeout=3,event='repeat_opened',max_attempts=1)
             action.source=C(s,soul_result=True)
             return action
         if s=='summon_skip':
@@ -166,6 +199,7 @@ class Planner:
                 action = at('소환상점 탭 선택', (744, 858, 976)[tab], 143, obs,
                             C('shop', tab=tab, **{'offer_' + self.mode: True}))
                 return action
+            self.ctx['slot_clearance_v8138']='first'
             return at('소환 상품 열기', *offer_xy, obs,
                       C('purchase_first', 'purchase_repeat', 'hero_overflow', 'hero_inventory_full', 'equipment_full'), delay=.15)
         if s == 'purchase_first' and self.mode == 'soul':
@@ -187,7 +221,7 @@ class Planner:
             if self.ctx['summon_next'] == 'repeat':
                 action = at('한번 더 좌표 클릭', 150, 704, obs,
                           C('purchase_repeat', 'purchase_first', 'hero_overflow', 'hero_inventory_full', 'equipment_full', 'summon_skip'),
-                          delay=delay, timeout=2.0, event='repeat_opened')
+                          delay=delay, timeout=2.0, event='repeat_opened',max_attempts=1)
                 # Result animations change hashes without changing the button.
                 action.source = C('summon_result')
                 return action
