@@ -885,7 +885,12 @@ class Engine:
                 if fast_summon_event(action.event,action.data):
                     return REPEAT_UI_DELAY
                 return .08 if self.planner.mode == 'gem_register' else .12
-            if action.event in ('repeat_opened','slot_dialog_cancel'):
+            if action.event=='repeat_opened' and obs.local and obs.state in ('home','shop','hero','equipment','account'):
+                # A verified redirect can replace a navigation intent without
+                # replaying the repeat button. Await a second local observation.
+                if self.stable<2:return .05
+                self.planner.ctx.pop('slot_clearance_v8138',None)
+            elif action.event in ('repeat_opened','slot_dialog_cancel'):
                 # A delayed dialog may still open. Preserve the intent and
                 # pause instead of clicking twice or allowing AI to replay it.
                 return self._pause('소환 버튼 1회 입력 후 화면 전환 미확인 · 중복 클릭 금지 · 화면 확인 후 F6',obs)

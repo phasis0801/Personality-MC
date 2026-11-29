@@ -53,11 +53,13 @@ class EngineTests(unittest.TestCase):
         if state:self.transport.obs=Observation(state,facts,'frame'+str(self.clock.now))
         return self.e.step()
 
-    def test_missing_repeat_click_retries_only_navigation(self):
-        self.step('summon_result');self.step('summon_result',3);self.step('summon_result',.1)
-        self.assertEqual(self.transport.taps,[(150,672),(150,672)])
+    def test_missing_repeat_click_pauses_without_replaying_navigation(self):
+        self.step('summon_result');self.step('summon_result',3)
+        self.assertEqual(self.transport.taps,[(150,672)])
+        self.assertTrue(self.stop.is_set());self.assertIsNotNone(self.e.pending)
+        self.stop.clear()
         self.step('purchase_repeat');self.assertIsNone(self.e.pending)
-        self.step();self.assertEqual(self.transport.taps[-1],(760,621))
+        self.step();self.assertEqual(self.transport.taps,[(150,672),(760,621)])
 
     def test_delayed_purchase_not_repeated_and_late_receipt_resumes(self):
         self.step('purchase_repeat')
@@ -178,7 +180,12 @@ class EngineTests(unittest.TestCase):
             for cycle in range(2000):
                 self.step('summon_result')
                 if cycle%97==0:
-                    self.step('summon_result',3);self.step('summon_result',.1)
+                    before=len(self.transport.taps)
+                    self.step('summon_result',3)
+                    self.assertTrue(self.stop.is_set())
+                    self.assertEqual(len(self.transport.taps),before)
+                    # User resumes only after the delayed dialog is visible.
+                    self.stop.clear()
                 self.step('purchase_repeat');self.step('purchase_repeat')
                 count+=1
                 if cycle%137==0:
@@ -186,5 +193,6 @@ class EngineTests(unittest.TestCase):
                 self.step('summon_result')
             buys=sum(xy==(760,621) for xy in self.transport.taps)
             self.assertEqual(buys,count,mode)
+            self.assertEqual(sum(xy==(150,672) for xy in self.transport.taps),count,mode)
             self.assertIsNone(self.e.pending)
             self.assertLess(len(json.dumps(self.cp.data)),2500)
